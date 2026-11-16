@@ -342,6 +342,14 @@ static const struct {
 		.name = "FASTBOOT",
 		.devsuf = "fastboot",
 	},
+	[WWAN_PORT_SIPC] = {
+		.name = "SIPC",
+		.devsuf = "sipc",
+	},
+	[WWAN_PORT_SIPC_RFS] = {
+		.name = "SIPC-RFS",
+		.devsuf = "sipcrfs",
+	},
 	[WWAN_PORT_ADB] = {
 		.name = "ADB",
 		.devsuf = "adb",
