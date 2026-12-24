@@ -59,9 +59,36 @@
 #define HSI2C_TIMING_SLA	0x6C
 #define HSI2C_ADDR		0x70
 
+/*
+ * Batcher, on controllers shared with the modem: takes the hardware semaphore,
+ * replays a list of register writes, waits for the transfer and releases it.
+ */
+#define HSI2C_SM_RELEASE		0x200
+#define HSI2C_BATCHER_CON		0x500
+#define HSI2C_BATCHER_STATE		0x504
+#define HSI2C_BATCHER_INT_EN		0x508
+#define HSI2C_BATCHER_INT_STATUS	0x510
+#define HSI2C_BATCHER_OPCODE		0x600
+#define HSI2C_BATCHER_PAYLOAD		0x1000
+#define HSI2C_BATCHER_ENTRIES		25
+
+#define HSI2C_BATCHER_ENABLE			(1u << 0)
+#define HSI2C_BATCHER_DEDICATE			(1u << 1)
+#define HSI2C_BATCHER_START			(1u << 4)
+#define HSI2C_BATCHER_RESET			(1u << 31)
+
+#define HSI2C_BATCHER_COMPLETE			(1u << 0)
+#define HSI2C_BATCHER_UNEXPECTED_INT		(1u << 1)
+/* from "configure the controller" to "clear its interrupts": semaphore held */
+#define HSI2C_BATCHER_OWNS_BUS			GENMASK(13, 6)
+
+#define HSI2C_BATCHER_END			0xff
+
 /* I2C_CTL Register bits */
 #define HSI2C_FUNC_MODE_I2C			(1u << 0)
 #define HSI2C_MASTER				(1u << 3)
+#define HSI2C_EXT_MSB				(1u << 29)
+#define HSI2C_EXT_ADDR				(1u << 30)
 #define HSI2C_RXCHON				(1u << 6)
 #define HSI2C_TXCHON				(1u << 7)
 #define HSI2C_SW_RST				(1u << 31)
@@ -205,6 +232,12 @@ struct exynos5_i2c {
 
 	/* Version of HS-I2C Hardware */
 	const struct exynos_hsi2c_variant *variant;
+
+	/* The modem uses the controller too: go through the batcher */
+	bool			batcher;
+	unsigned int		batch_len;
+	unsigned int		batch_rx;	/* first entry with read data */
+	u32			batch_ops;
 };
 
 /**
@@ -831,6 +864,187 @@ static int exynos5_i2c_xfer_msg(struct exynos5_i2c *i2c,
 	return ret;
 }
 
+/* Entries hold a value each; their register offsets are packed four to a word */
+static void exynos5_batcher_add(struct exynos5_i2c *i2c, u8 reg, u32 val)
+{
+	unsigned int n = i2c->batch_len++;
+	unsigned int shift = 8 * (n % 4);
+
+	if (!shift)
+		i2c->batch_ops = ~0;
+	i2c->batch_ops &= ~(0xffu << shift);
+	i2c->batch_ops |= (u32)reg << shift;
+
+	writel(i2c->batch_ops, i2c->regs + HSI2C_BATCHER_OPCODE + (n & ~3));
+	writel(val, i2c->regs + HSI2C_BATCHER_PAYLOAD + n * 4);
+}
+
+/* Returns true once the batch is over, with the result in i2c->state */
+static bool exynos5_batcher_finish(struct exynos5_i2c *i2c)
+{
+	u32 state = readl(i2c->regs + HSI2C_BATCHER_STATE);
+	unsigned int i;
+
+	if (!(state & (HSI2C_BATCHER_COMPLETE | HSI2C_BATCHER_UNEXPECTED_INT)))
+		return false;
+
+	if (state & HSI2C_BATCHER_UNEXPECTED_INT) {
+		i2c->state = -ENXIO;
+	} else {
+		i2c->state = 0;
+		if (i2c->msg->flags & I2C_M_RD)
+			for (i = 0; i < i2c->msg->len; i++)
+				i2c->msg->buf[i] = readl(i2c->regs + HSI2C_BATCHER_PAYLOAD +
+							 (i2c->batch_rx + i) * 4);
+	}
+
+	writel(state | HSI2C_BATCHER_COMPLETE, i2c->regs + HSI2C_BATCHER_STATE);
+	writel(readl(i2c->regs + HSI2C_BATCHER_INT_STATUS),
+	       i2c->regs + HSI2C_BATCHER_INT_STATUS);
+	writel(0, i2c->regs + HSI2C_BATCHER_INT_EN);
+	writel(0, i2c->regs + HSI2C_BATCHER_CON);
+
+	return true;
+}
+
+static irqreturn_t exynos5_batcher_irq(int irqno, void *dev_id)
+{
+	struct exynos5_i2c *i2c = dev_id;
+
+	if (!i2c->msg || !exynos5_batcher_finish(i2c))
+		return IRQ_NONE;
+
+	i2c->msg = NULL;
+	complete(&i2c->msg_complete);
+
+	return IRQ_HANDLED;
+}
+
+/*
+ * One indivisible transfer: either a write, or a read of the registers from
+ * @reg, whose number the controller sends by itself as part of the address.
+ */
+static int exynos5_batcher_xfer_msg(struct exynos5_i2c *i2c, struct i2c_msg *msg, u8 reg)
+{
+	bool read = msg->flags & I2C_M_RD;
+	u32 ctl, addr, state;
+	unsigned int i;
+	bool done;
+
+	i2c->msg = msg;
+	i2c->batch_len = 0;
+	reinit_completion(&i2c->msg_complete);
+
+	writel(0, i2c->regs + HSI2C_BATCHER_CON);
+	writel(HSI2C_BATCHER_ENABLE | HSI2C_BATCHER_DEDICATE,
+	       i2c->regs + HSI2C_BATCHER_CON);
+
+	/*
+	 * The other user may have left anything in the registers, so set them
+	 * all. Vendor values, for 2.5 MHz from a 66.6 MHz clock.
+	 */
+	exynos5_batcher_add(i2c, HSI2C_TIMING_HS1, 0x0a0a0a0a);
+	exynos5_batcher_add(i2c, HSI2C_TIMING_HS2, 0x050f0a02);
+	exynos5_batcher_add(i2c, HSI2C_TIMING_HS3, 0x0000000c);
+	exynos5_batcher_add(i2c, HSI2C_TIMING_SLA, 0x00000005);
+	exynos5_batcher_add(i2c, HSI2C_TIMING_FS1, 0x26262600);
+	exynos5_batcher_add(i2c, HSI2C_TIMING_FS2, 0x130f2626);
+	exynos5_batcher_add(i2c, HSI2C_TIMING_FS3, 0x0001004c);
+	exynos5_batcher_add(i2c, HSI2C_TRAILIG_CTL, 0x2ff);
+	/* automatic, high speed, both glitch filters on for three cycles */
+	exynos5_batcher_add(i2c, HSI2C_CONF, 0xb80360ff |
+			    (read ? HSI2C_10BIT_ADDR_MODE : 0));
+	exynos5_batcher_add(i2c, HSI2C_TIMEOUT, 0);
+	exynos5_batcher_add(i2c, HSI2C_FIFO_CTL,
+			    HSI2C_RXFIFO_EN | HSI2C_TXFIFO_EN |
+			    HSI2C_TXFIFO_TRIGGER_LEVEL(8) |
+			    HSI2C_RXFIFO_TRIGGER_LEVEL(msg->len));
+
+	ctl = HSI2C_MASTER;
+	if (read) {
+		addr = msg->addr << 8 | reg;
+		ctl |= HSI2C_RXCHON | HSI2C_EXT_ADDR;
+		if (addr & BIT(14))
+			ctl |= HSI2C_EXT_MSB;
+		addr = (addr & GENMASK(13, 0)) << 10;
+	} else {
+		ctl |= HSI2C_TXCHON;
+		addr = HSI2C_SLV_ADDR_MAS(msg->addr);
+	}
+	exynos5_batcher_add(i2c, HSI2C_CTL, ctl);
+	exynos5_batcher_add(i2c, HSI2C_ADDR, addr);
+	exynos5_batcher_add(i2c, HSI2C_AUTO_CONF, HSI2C_MASTER_RUN |
+			    HSI2C_STOP_AFTER_TRANS |
+			    (read ? HSI2C_READ_WRITE : 0) | msg->len);
+	exynos5_batcher_add(i2c, HSI2C_INT_ENABLE,
+			    read ? HSI2C_INT_RX_ALMOSTFULL_EN :
+			    HSI2C_INT_TX_ALMOSTEMPTY_EN | HSI2C_INT_TRANS_DONE);
+
+	i2c->batch_rx = i2c->batch_len;
+	for (i = 0; i < msg->len; i++)
+		exynos5_batcher_add(i2c, read ? HSI2C_RX_DATA : HSI2C_TX_DATA,
+				    read ? 0 : msg->buf[i]);
+	exynos5_batcher_add(i2c, HSI2C_BATCHER_END, 0);
+
+	writel(readl(i2c->regs + HSI2C_BATCHER_INT_STATUS),
+	       i2c->regs + HSI2C_BATCHER_INT_STATUS);
+	writel(i2c->atomic ? 0 : 1, i2c->regs + HSI2C_BATCHER_INT_EN);
+	writel(HSI2C_BATCHER_ENABLE | HSI2C_BATCHER_DEDICATE | HSI2C_BATCHER_START,
+	       i2c->regs + HSI2C_BATCHER_CON);
+
+	/* long enough for the other user to finish what it is doing */
+	if (i2c->atomic) {
+		for (i = 0; !(done = exynos5_batcher_finish(i2c)) && i < 50000; i++)
+			udelay(10);
+	} else {
+		done = wait_for_completion_timeout(&i2c->msg_complete,
+						   msecs_to_jiffies(500));
+		if (!done) {
+			disable_irq(i2c->irq);
+			done = !i2c->msg || exynos5_batcher_finish(i2c);
+			enable_irq(i2c->irq);
+		}
+	}
+	i2c->msg = NULL;
+	if (done)
+		return i2c->state;
+
+	state = readl(i2c->regs + HSI2C_BATCHER_STATE);
+	dev_warn(i2c->dev, "%s timeout, batcher state %#x\n", read ? "rx" : "tx", state);
+	writel(0, i2c->regs + HSI2C_BATCHER_INT_EN);
+	writel(HSI2C_BATCHER_RESET, i2c->regs + HSI2C_BATCHER_CON);
+	writel(0, i2c->regs + HSI2C_BATCHER_CON);
+	/* leave the controller alone unless it is ours */
+	if (state & HSI2C_BATCHER_OWNS_BUS) {
+		exynos5_i2c_reset(i2c);
+		writel(1, i2c->regs + HSI2C_SM_RELEASE);
+	}
+
+	return -EAGAIN;
+}
+
+static int exynos5_batcher_xfer(struct exynos5_i2c *i2c, struct i2c_msg *msgs, int num)
+{
+	/* A write alone, or the number of a register and a read from it */
+	if (num == 1 && !(msgs[0].flags & I2C_M_RD))
+		return exynos5_batcher_xfer_msg(i2c, &msgs[0], 0);
+	if (num == 2 && !(msgs[0].flags & I2C_M_RD) && msgs[0].len == 1 &&
+	    (msgs[1].flags & I2C_M_RD))
+		return exynos5_batcher_xfer_msg(i2c, &msgs[1], msgs[0].buf[0]);
+
+	return -EOPNOTSUPP;
+}
+
+/* What is left of the batch after the setup, less the end mark */
+static const struct i2c_adapter_quirks exynos5_batcher_quirks = {
+	.flags = I2C_AQ_COMB_WRITE_THEN_READ | I2C_AQ_NO_ZERO_LEN,
+	.max_num_msgs = 2,
+	.max_write_len = HSI2C_BATCHER_ENTRIES - 16,
+	.max_read_len = HSI2C_BATCHER_ENTRIES - 16,
+	.max_comb_1st_msg_len = 1,
+	.max_comb_2nd_msg_len = HSI2C_BATCHER_ENTRIES - 16,
+};
+
 static int exynos5_i2c_xfer(struct i2c_adapter *adap,
 			struct i2c_msg *msgs, int num)
 {
@@ -845,12 +1059,18 @@ static int exynos5_i2c_xfer(struct i2c_adapter *adap,
 	if (ret)
 		goto err_pclk;
 
+	if (i2c->batcher) {
+		ret = exynos5_batcher_xfer(i2c, msgs, num);
+		goto done;
+	}
+
 	for (i = 0; i < num; ++i) {
 		ret = exynos5_i2c_xfer_msg(i2c, msgs + i, i + 1 == num);
 		if (ret)
 			break;
 	}
 
+done:
 	clk_disable(i2c->clk);
 err_pclk:
 	clk_disable(i2c->pclk);
@@ -939,11 +1159,16 @@ static int exynos5_i2c_probe(struct platform_device *pdev)
 	spin_lock_init(&i2c->lock);
 	init_completion(&i2c->msg_complete);
 
-	i2c->irq = ret = platform_get_irq(pdev, 0);
+	i2c->batcher = of_property_read_bool(np, "samsung,hsi2c-batcher");
+	if (i2c->batcher)
+		i2c->adap.quirks = &exynos5_batcher_quirks;
+
+	i2c->irq = ret = platform_get_irq(pdev, i2c->batcher ? 1 : 0);
 	if (ret < 0)
 		goto err_clk;
 
-	ret = devm_request_irq(&pdev->dev, i2c->irq, exynos5_i2c_irq,
+	ret = devm_request_irq(&pdev->dev, i2c->irq,
+			       i2c->batcher ? exynos5_batcher_irq : exynos5_i2c_irq,
 			       IRQF_NO_SUSPEND, dev_name(&pdev->dev), i2c);
 	if (ret != 0) {
 		dev_err(&pdev->dev, "cannot request HS-I2C IRQ %d\n", i2c->irq);
@@ -1011,11 +1236,14 @@ static int exynos5_i2c_resume_noirq(struct device *dev)
 	if (ret)
 		goto err_pclk;
 
-	ret = exynos5_hsi2c_clock_setup(i2c);
-	if (ret)
-		goto err_clk;
+	/* a batch sets everything; the modem may be in the middle of one */
+	if (!i2c->batcher) {
+		ret = exynos5_hsi2c_clock_setup(i2c);
+		if (ret)
+			goto err_clk;
 
-	exynos5_i2c_init(i2c);
+		exynos5_i2c_init(i2c);
+	}
 	clk_disable(i2c->clk);
 	clk_disable(i2c->pclk);
 	i2c_mark_adapter_resumed(&i2c->adap);
