@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Samsung Galaxy Tab A 10.1 (2016) LTE - SM-T585 - "gtaxllte"
+ *
+ * The Wi-Fi model's board plus the memory of the modem and of the GNSS core,
+ * at the addresses the secure firmware expects on the 2 GiB boards.
+ */
+#include "exynos7870-gtaxlwifi-decon.dts"
+
+/ {
+	reserved-memory {
+		/* DRAM training data S-BOOT leaves for the modem */
+		cp_sysram: modem-sysram@affff000 {
+			reg = <0x0 0xaffff000 0x1000>;
+			no-map;
+		};
+
+		cp_mem: modem@b0000000 {
+			reg = <0x0 0xb0000000 0x7800000>;
+			no-map;
+		};
+
+		gnss_mem: gnss@b7c00000 {
+			reg = <0x0 0xb7c00000 0x400000>;
+			no-map;
+		};
+	};
+};
+
+&soc {
+	modem@10500000 {
+		compatible = "samsung,exynos7870-modem";
+		reg = <0x10500000 0x180>;
+		interrupts = <GIC_SPI 369 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 18 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 479 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "mailbox", "active", "watchdog";
+		memory-region = <&cp_mem>, <&cp_sysram>;
+	};
+
+	gnss@10570000 {
+		compatible = "samsung,exynos7870-gnss";
+		reg = <0x10570000 0x180>;
+		interrupts = <GIC_SPI 373 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 19 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 478 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "mailbox", "active", "watchdog";
+		memory-region = <&gnss_mem>;
+		samsung,pmu-syscon = <&pmu_system_controller>;
+	};
+};
+
+/* The modem drives the PMIC through the same controller */
+&hsi2c0 {
+	interrupts = <GIC_SPI 371 IRQ_TYPE_LEVEL_HIGH>,
+		     <GIC_SPI 372 IRQ_TYPE_LEVEL_HIGH>;
+	samsung,hsi2c-batcher;
+};
