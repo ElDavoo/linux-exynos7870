@@ -2,12 +2,15 @@
 /*
  * Starts the modem of the Samsung Exynos 7870 (SS315AP) and keeps serving it
  *
- * usage: cpboot RADIO NV_COPY [seconds to stay]
+ * usage: cpboot [-r] RADIO NV_COPY
  *
  * RADIO is the partition with the firmware, only read. NV_COPY is a copy of
- * nv_data.bin from the EFS partition. What the modem writes to its settings is
- * answered and kept in memory, never stored. No telephony: the messages of the
- * modem are only printed. That is enough for the GNSS core.
+ * nv_data.bin from the EFS partition.
+ *
+ * With -r a radio interface layer serves the modem, and this only waits for it
+ * to stop. Without, it answers the modem itself: what the modem writes to its
+ * settings is kept in memory, never stored, and its messages are only printed.
+ * That is enough for the GNSS core.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -36,6 +39,7 @@ struct cp_mbox {
 #define CP_IOC_MBOX_GET _IOWR('P', 2, struct cp_mbox)
 #define CP_IOC_MBOX_SET _IOW('P', 3, struct cp_mbox)
 #define CP_IOC_RING _IOW('P', 4, uint32_t)
+#define CP_IOC_SERVE _IO('P', 5)
 
 enum {
 	AP2CP_MSG = 0,
@@ -50,6 +54,10 @@ enum {
 enum { CTRL_S = 0, CTRL_NS = 1 };
 #define PWRON 2u
 #define START 8u
+#define EV_ONLINE (1u << 28)
+#define EV_CRASH (1u << 29)
+#define EV_ACTIVE (1u << 30)
+#define EV_WDT (1u << 31)
 #define INT_VALID 0x80
 #define CMD_VALID 0x40
 #define SEND_FMT 2
@@ -180,71 +188,75 @@ static void hex(const char *p, uint8_t ch, const uint8_t *d, uint32_t n)
 
 static uint32_t boot_word;
 static int got_boot;
-static uint8_t rfs[1 << 17];
-static uint32_t rfs_n;
 /* Remote file system: the modem reads and writes its settings through the AP */
-static void rfs_in(const uint8_t *d, uint32_t n)
+static void rfs_answer(int rfs_fd, const uint8_t *d, uint32_t n)
 {
-	if (rfs_n + n > sizeof rfs)
-		rfs_n = 0;
-	memcpy(rfs + rfs_n, d, n);
-	rfs_n += n;
-	while (rfs_n >= 6) {
-		uint32_t len;
-		memcpy(&len, rfs, 4);
-		if (len < 6 || len > sizeof rfs) {
-			hex("RFS bad", 245, rfs, rfs_n);
-			rfs_n = 0;
+	uint32_t off = 0, cnt = 0;
+
+	if (n < 6) {
+		hex("RFS bad", 245, d, n);
+		return;
+	}
+	if (n >= 14) {
+		memcpy(&off, d + 6, 4);
+		memcpy(&cnt, d + 10, 4);
+	}
+	if ((d[4] == 1 || d[4] == 2) && off <= 0x100000 &&
+	    cnt <= 0x100000 - off) {
+		uint32_t extra = d[4] == 1 ? cnt : 0, len = 15 + extra;
+		uint8_t *r = malloc(len);
+
+		say("NV %s %#x+%#x",
+		    d[4] == 1 ? "read" : "write (kept in memory only)", off,
+		    cnt);
+		if (d[4] == 2 && n >= 14 + cnt)
+			memcpy(nv + off, d + 14, cnt);
+		memcpy(r, &len, 4);
+		r[4] = d[4];
+		r[5] = d[5];
+		r[6] = 1;
+		memcpy(r + 7, &off, 4);
+		memcpy(r + 11, &cnt, 4);
+		memcpy(r + 15, nv + off, extra);
+		for (uint32_t i = 0; i < len; i += 2000)
+			if (write(rfs_fd, r + i,
+				  len - i < 2000 ? len - i : 2000) < 0)
+				say("RFS: %s", strerror(errno));
+		free(r);
+	} else {
+		/* files, of which there are none */
+		uint8_t r[14] = { 14,	0,    0,    0,	  d[4],	 d[5],
+				  0xff, 0xff, 0xff, 0xff, ENOENT };
+
+		hex("RFS request", 245, d, n);
+		if (write(rfs_fd, r, sizeof(r)) < 0)
+			say("RFS: %s", strerror(errno));
+	}
+}
+
+/* Requests come in pieces, with the total length first */
+static void rfs_in(int rfs_fd)
+{
+	static uint8_t buf[1 << 21];
+	static uint32_t have;
+	ssize_t n = read(rfs_fd, buf + have, sizeof(buf) - have);
+	uint32_t len;
+
+	if (n <= 0)
+		return;
+	have += n;
+	while (have >= 4) {
+		memcpy(&len, buf, 4);
+		if (len < 6 || len > sizeof(buf)) {
+			hex("RFS bad", 245, buf, have);
+			have = 0;
 			return;
 		}
-		if (rfs_n < len)
+		if (have < len)
 			return;
-		uint8_t cmd = rfs[4], id = rfs[5];
-		uint32_t off = 0, cnt = 0;
-		if (len >= 14) {
-			memcpy(&off, rfs + 6, 4);
-			memcpy(&cnt, rfs + 10, 4);
-		}
-		if ((cmd == 1 || cmd == 2) && off <= 0x100000 &&
-		    cnt <= 0x100000 - off) {
-			uint32_t extra = cmd == 1 ? cnt : 0,
-				 rl = 6 + 1 + 8 + extra;
-			uint8_t *r = malloc(rl);
-			memcpy(r, &rl, 4);
-			r[4] = cmd;
-			r[5] = id;
-			r[6] = 1;
-			memcpy(r + 7, &off, 4);
-			memcpy(r + 11, &cnt, 4);
-			if (extra)
-				memcpy(r + 15, nv + off, cnt);
-			say("NV %s %#x+%#x%s", cmd == 1 ? "read" : "write", off,
-			    cnt, cmd == 1 ? "" : " (kept in memory only)");
-			if (cmd == 2 && len >= 14 + cnt)
-				memcpy(nv + off, rfs + 14, cnt);
-			for (uint32_t i = 0; i < rl; i += 2000)
-				put(&rtx, 245, r + i,
-				    rl - i < 2000 ? rl - i : 2000);
-			free(r);
-		} else {
-			hex("RFS request", 245, rfs, len);
-			if (len >= 14)
-				say("RFS command %#x, name \"%.*s\": answered \"no such file\"",
-				    cmd, (int)(len - 14 < 60 ? len - 14 : 60),
-				    (char *)rfs + 14);
-			uint8_t r[14];
-			uint32_t rl = 14;
-			int32_t ret = -1;
-			uint32_t en = 2;
-			memcpy(r, &rl, 4);
-			r[4] = cmd;
-			r[5] = id;
-			memcpy(r + 6, &ret, 4);
-			memcpy(r + 10, &en, 4);
-			put(&rtx, 245, r, 14);
-		}
-		memmove(rfs, rfs + len, rfs_n - len);
-		rfs_n -= len;
+		rfs_answer(rfs_fd, buf, len);
+		memmove(buf, buf + len, have - len);
+		have -= len;
 	}
 }
 
@@ -286,10 +298,7 @@ static void drain(struct ring *r)
 			memcpy(&boot_word, d + hl, 4);
 			got_boot = 1;
 		}
-		if (hd[1] == 245)
-			rfs_in(d + hl, len - hl);
-		else
-			hex(r->name, hd[1], d + hl, len - hl);
+		hex(r->name, hd[1], d + hl, len - hl);
 		free(d);
 		t = (t + tot) % r->size;
 	}
@@ -302,56 +311,26 @@ static void reset_map(void)
 		m->rrx_h = m->rrx_t = 0;
 }
 
-/* Handle one interrupt of the modem; negative once it is dead */
+/* Wait for the modem; negative once it is dead */
 static int events(int ms)
 {
 	struct pollfd p = { .fd = fd, .events = POLLIN };
 	uint32_t e;
+
 	if (poll(&p, 1, ms) <= 0 || read(fd, &e, 4) != 4)
 		return 0;
-	if (e & (1u << 30)) {
-		say("!! modem stopped (active interrupt), status %#x",
-		    mget(CP2AP_STATUS));
+	if (e & EV_ONLINE) {
+		say("PHONE_START: modem is up");
+		online = 1;
+	}
+	if (e & (EV_CRASH | EV_ACTIVE | EV_WDT)) {
+		say("!! modem %s: %.120s",
+		    e & EV_CRASH ? "crashed" :
+		    e & EV_WDT	 ? "watchdog" :
+				   "stopped",
+		    (const char *)(cp + IPC_OFF + 4096));
 		return -1;
 	}
-	if (e & (1u << 31)) {
-		say("!! modem watchdog");
-		return -1;
-	}
-	if (e & 1) {
-		uint32_t v = mget(CP2AP_MSG);
-		if ((v & (INT_VALID | CMD_VALID)) == (INT_VALID | CMD_VALID)) {
-			uint32_t c = v & 0x3f;
-			if (c != 8 || !online)
-				say("command %#x from the modem", c);
-			if (c == 8) {
-				if (!online) {
-					m->access = 0;
-					m->magic = 0;
-					reset_map();
-					m->magic = 0xaa;
-					m->access = 1;
-					online = 1;
-					say("PHONE_START: modem is up");
-				}
-				ipc_irq(INT_VALID | CMD_VALID | 2);
-			} else if (c == 7 || c == 9) {
-				say("!! modem crash: %.120s",
-				    (const char *)(cp + IPC_OFF + 4096));
-				return -1;
-			}
-		} else {
-			drain(&frx);
-			drain(&rrx);
-			if (v & 0x20)
-				ipc_irq(INT_VALID | 8);
-			if (v & 0x10)
-				ipc_irq(INT_VALID | 4);
-		}
-	}
-	if (e & ~1u)
-		say("mailbox events %#x status %#x active %#x", e,
-		    mget(CP2AP_STATUS), mget(CP2AP_ACTIVE));
 	return 1;
 }
 
@@ -372,12 +351,13 @@ static int hand(uint32_t w, uint32_t want)
 
 int main(int c, char **v)
 {
-	if (c < 3) {
-		fprintf(stderr, "usage: cpboot RADIO NV_COPY [seconds]\n");
+	int ril = c > 1 && !strcmp(v[1], "-r");
+
+	if (c - ril != 3) {
+		fprintf(stderr, "usage: cpboot [-r] RADIO NV_COPY\n");
 		return 2;
 	}
-	int stay = c > 3 ? atoi(v[3]) : 0, rf = open(v[1], O_RDONLY),
-	    nf = open(v[2], O_RDONLY);
+	int rf = open(v[1 + ril], O_RDONLY), nf = open(v[2 + ril], O_RDONLY);
 	if (rf < 0 || nf < 0) {
 		perror("open");
 		return 1;
@@ -438,8 +418,6 @@ int main(int c, char **v)
 	if (up) {
 		say("the modem is already running");
 		online = 1;
-		m->frx_t = m->frx_h;
-		m->rrx_t = m->rrx_h;
 		goto run;
 	}
 	say("CP_CTRL_S %#x NS %#x", ctrl_rd(CTRL_S), ctrl_rd(CTRL_NS));
@@ -458,6 +436,7 @@ int main(int c, char **v)
 	}
 	cpy_to(mn->load - b->load, im, mn->size);
 	cpy_to(0x4900000, nv, 0x100000);
+	free(im);
 	__sync_synchronize();
 	say("images loaded: BOOT %#x MAIN %#x bytes", b->size, mn->size);
 	smc(0x82001011, 0, 0, 0);
@@ -497,18 +476,43 @@ int main(int c, char **v)
 		return 1;
 	if (hand(0x9f00, 0xaf00))
 		return 1;
-	for (i = 0; i < 400 && !online; i++)
-		if (events(50) < 0)
-			return 1;
-	if (!online) {
-		say("no PHONE_START");
+	/* from here on the driver exchanges the messages */
+	if (ioctl(fd, CP_IOC_SERVE)) {
+		perror("serve");
 		return 1;
 	}
 run:;
 	mset(AP2CP_WAKEUP, 1);
-	time_t e = time(0) + stay;
-	while (!stay || time(0) < e)
-		if (events(1000) < 0)
+	if (ril) {
+		free(nv);
+		while (events(-1) >= 0)
+			;
+		return 1;
+	}
+
+	struct pollfd p[3] = {
+		{ .fd = fd, .events = POLLIN },
+		{ .fd = open("/dev/umts_ipc0", O_RDWR), .events = POLLIN },
+		{ .fd = open("/dev/umts_rfs0", O_RDWR), .events = POLLIN }
+	};
+	uint8_t msg[4096];
+
+	if (p[1].fd < 0 || p[2].fd < 0) {
+		perror("umts_ipc0, umts_rfs0");
+		return 1;
+	}
+	for (;;) {
+		if (poll(p, 3, -1) < 0)
+			continue;
+		if (p[0].revents && events(0) < 0)
 			return 1;
-	return 0;
+		if (p[1].revents & POLLIN) {
+			ssize_t n = read(p[1].fd, msg, sizeof(msg));
+
+			if (n > 0)
+				hex("IPC", 235, msg, n);
+		}
+		if (p[2].revents & POLLIN)
+			rfs_in(p[2].fd);
+	}
 }

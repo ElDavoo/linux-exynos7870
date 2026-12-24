@@ -404,13 +404,15 @@ config SRAM_EXEC
 	bool
 
 config EXYNOS7870_MODEM
-	tristate "Samsung Exynos 7870 modem access"
-	depends on ARCH_EXYNOS && HAVE_ARM_SMCCC
+	tristate "Samsung Exynos 7870 modem"
+	depends on ARCH_EXYNOS && HAVE_ARM_SMCCC && NET
 	help
-	  Lets a user space loader start the modem in the Exynos 7870: gives it
-	  the reserved memory, the mailbox and the secure calls that check the
-	  image and switch the modem on. The GNSS core needs it as well, as it
-	  shares the radio chip of the modem.
+	  Lets a user space loader start the modem in the Exynos 7870, then
+	  passes messages between it and a radio interface layer through the
+	  umts_* character devices, with the interface of the vendor driver,
+	  and provides mobile data as the network interfaces rmnet0-7.
+
+	  The GNSS core needs the modem as well, as it shares its radio chip.
 
 	  To compile this driver as a module, choose M here: the module will be
 	  called exynos-modem.
