@@ -403,6 +403,18 @@ config SRAM
 config SRAM_EXEC
 	bool
 
+config EXYNOS7870_GNSS
+	tristate "Samsung Exynos 7870 GNSS coprocessor"
+	depends on ARCH_EXYNOS && OF
+	select MFD_SYSCON
+	help
+	  Loads the firmware of the GNSS core in the Exynos 7870 and passes
+	  messages between it and user space through /dev/gnss_ipc, with the
+	  interface of the vendor driver.
+
+	  To compile this driver as a module, choose M here: the module will be
+	  called exynos-kepler.
+
 config DW_XDATA_PCIE
 	depends on PCI
 	tristate "Synopsys DesignWare xData PCIe driver"
