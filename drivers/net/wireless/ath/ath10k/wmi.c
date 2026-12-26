@@ -1861,9 +1861,9 @@ err_pull:
 	return ret;
 }
 
-static void ath10k_wmi_tx_beacon_nowait(struct ath10k_vif *arvif)
+static void ath10k_wmi_tx_beacon_nowait(struct ath10k *ar,
+					struct ath10k_vif *arvif)
 {
-	struct ath10k *ar = arvif->ar;
 	struct ath10k_skb_cb *cb;
 	struct sk_buff *bcn;
 	bool dtim_zero;
@@ -1889,7 +1889,7 @@ static void ath10k_wmi_tx_beacon_nowait(struct ath10k_vif *arvif)
 
 		dtim_zero = !!(cb->flags & ATH10K_SKB_F_DTIM_ZERO);
 		deliver_cab = !!(cb->flags & ATH10K_SKB_F_DELIVER_CAB);
-		ret = ath10k_wmi_beacon_send_ref_nowait(arvif->ar,
+		ret = ath10k_wmi_beacon_send_ref_nowait(ar,
 							arvif->vdev_id,
 							bcn->data, bcn->len,
 							cb->paddr,
@@ -1912,8 +1912,12 @@ static void ath10k_wmi_tx_beacons_iter(void *data, u8 *mac,
 				       struct ieee80211_vif *vif)
 {
 	struct ath10k_vif *arvif = (void *)vif->drv_priv;
+	struct ath10k *ar = data;
 
-	ath10k_wmi_tx_beacon_nowait(arvif);
+	/* While the hardware restarts, ath10k_add_interface() clears arvif of an
+	 * interface that is already active: arvif->ar may be NULL here.
+	 */
+	ath10k_wmi_tx_beacon_nowait(ar, arvif);
 }
 
 static void ath10k_wmi_tx_beacons_nowait(struct ath10k *ar)
@@ -1921,7 +1925,7 @@ static void ath10k_wmi_tx_beacons_nowait(struct ath10k *ar)
 	ieee80211_iterate_active_interfaces_atomic(ar->hw,
 						   ATH10K_ITER_NORMAL_FLAGS,
 						   ath10k_wmi_tx_beacons_iter,
-						   NULL);
+						   ar);
 }
 
 static void ath10k_wmi_op_ep_tx_credits(struct ath10k *ar)
