@@ -93,6 +93,39 @@ config RPMSG_WWAN_CTRL
 	  To compile this driver as a module, choose M here: the module will be
 	  called rpmsg_wwan_ctrl.
 
+config EXYNOS_MODEM
+	tristate "Samsung Exynos integrated modem"
+	depends on ARCH_EXYNOS || COMPILE_TEST
+	depends on ARM64 || COMPILE_TEST
+	depends on HAVE_ARM_SMCCC
+	depends on MAILBOX
+	depends on PM
+	select FW_LOADER
+	help
+	  Interface to the cellular modem (communication processor) that is
+	  integrated in Samsung Exynos SoCs such as the Exynos7870, with the
+	  Samsung IPC version 5 protocol over shared memory.
+
+	  The driver loads and starts the modem and serves its performance
+	  requests. The modem is controlled through two WWAN ports, one for
+	  Samsung IPC and one for the modem's requests for its non-volatile
+	  data; packet data contexts are WWAN links.
+
+	  To compile this driver as a module, choose M here: the module will be
+	  called exynos_modem.
+
+config EXYNOS_MODEM_KUNIT_TEST
+	tristate "KUnit tests for the Exynos modem link helpers" if !KUNIT_ALL_TESTS
+	depends on KUNIT
+	default KUNIT_ALL_TESTS
+	help
+	  KUnit tests for the helpers of the Samsung Exynos integrated modem
+	  interface that build and parse link frames and move them through
+	  the ring buffers shared with the modem. The helpers work on plain
+	  memory, so the tests run on any architecture and without the driver.
+
+	  If unsure, say N.
+
 config IOSM
 	tristate "IOSM Driver for Intel M.2 WWAN Device"
 	depends on PCI

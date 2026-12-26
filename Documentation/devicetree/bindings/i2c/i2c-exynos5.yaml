@@ -51,7 +51,17 @@ properties:
     maxItems: 1
 
   interrupts:
-    maxItems: 1
+    minItems: 1
+    items:
+      - description: I2C controller
+      - description: Batcher
+
+  samsung,hsi2c-batcher:
+    type: boolean
+    description:
+      The modem uses this controller too. Transfers have to go through the
+      batcher, which takes the hardware semaphore for them, and complete with
+      its interrupt.
 
   clock-frequency:
     default: 100000
@@ -83,6 +93,17 @@ required:
 
 allOf:
   - $ref: /schemas/i2c/i2c-controller.yaml#
+  - if:
+      required:
+        - samsung,hsi2c-batcher
+    then:
+      properties:
+        interrupts:
+          minItems: 2
+    else:
+      properties:
+        interrupts:
+          maxItems: 1
   - if:
       properties:
         compatible:

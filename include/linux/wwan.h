@@ -20,6 +20,9 @@
  * @WWAN_PORT_ADB: ADB protocol control
  * @WWAN_PORT_MIPC: MTK MIPC diagnostic interface
  * @WWAN_PORT_NMEA: embedded GNSS receiver with NMEA output
+ * @WWAN_PORT_SIPC: Samsung IPC, modem control
+ * @WWAN_PORT_SIPC_RFS: Samsung IPC remote file system, the modem's requests
+ *			for its non-volatile data
  *
  * @WWAN_PORT_MAX: Highest supported port types
  * @WWAN_PORT_UNKNOWN: Special value to indicate an unknown port type
@@ -35,6 +38,8 @@ enum wwan_port_type {
 	WWAN_PORT_FASTBOOT,
 	WWAN_PORT_ADB,
 	WWAN_PORT_MIPC,
+	WWAN_PORT_SIPC,
+	WWAN_PORT_SIPC_RFS,
 	WWAN_PORT_NMEA,
 
 	/* Add new port types above this line */
