@@ -1355,8 +1355,10 @@ static int s5p_mfc_configure_common_memory(struct s5p_mfc_dev *mfc_dev)
 	 * buffer must lie above it. The IOMMU DMA allocator hands out
 	 * addresses top down, so the firmware, allocated first, would end
 	 * up above everything else. Allocate it under 32 MiB, right above
-	 * the 16 MiB the device tree reserves, then keep the video buffers
-	 * within 256 MiB, above it.
+	 * the 16 MiB the device tree reserves. The video buffers may then be
+	 * within 1 GiB: four instances with 1080p need more than 256 MiB, but
+	 * the MFC's processor has its registers at 3 GiB and would write a
+	 * stream buffer up there into them.
 	 */
 	if (mfc_dev->variant->v10x_quirks && exynos_is_iommu_available(dev))
 		dma_set_mask_and_coherent(dev, DMA_BIT_MASK(25));
@@ -1365,7 +1367,7 @@ static int s5p_mfc_configure_common_memory(struct s5p_mfc_dev *mfc_dev)
 					       &mfc_dev->mem_base, GFP_KERNEL);
 
 	if (mfc_dev->variant->v10x_quirks && exynos_is_iommu_available(dev))
-		dma_set_mask_and_coherent(dev, DMA_BIT_MASK(28));
+		dma_set_mask_and_coherent(dev, DMA_BIT_MASK(30));
 	if (!mfc_dev->mem_virt) {
 		bitmap_free(mfc_dev->mem_bitmap);
 		dev_err(dev, "failed to preallocate %ld MiB for the firmware and context buffers\n",
