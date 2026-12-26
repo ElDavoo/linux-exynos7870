@@ -962,7 +962,6 @@ static int vidioc_g_selection(struct file *file, void *priv,
 			      struct v4l2_selection *s)
 {
 	struct s5p_mfc_ctx *ctx = file_to_ctx(file);
-	struct s5p_mfc_dev *dev = ctx->dev;
 	u32 left, right, top, bottom;
 	u32 width, height;
 
@@ -978,10 +977,10 @@ static int vidioc_g_selection(struct file *file, void *priv,
 	}
 	if (ctx->src_fmt->fourcc == V4L2_PIX_FMT_H264 ||
 	    ctx->src_fmt->fourcc == V4L2_PIX_FMT_HEVC) {
-		left = s5p_mfc_hw_call(dev->mfc_ops, get_crop_info_h, ctx);
+		left = ctx->crop_info_h;
 		right = left >> S5P_FIMV_SHARED_CROP_RIGHT_SHIFT;
 		left = left & S5P_FIMV_SHARED_CROP_LEFT_MASK;
-		top = s5p_mfc_hw_call(dev->mfc_ops, get_crop_info_v, ctx);
+		top = ctx->crop_info_v;
 		bottom = top >> S5P_FIMV_SHARED_CROP_BOTTOM_SHIFT;
 		top = top & S5P_FIMV_SHARED_CROP_TOP_MASK;
 		width = ctx->img_width - left - right;
