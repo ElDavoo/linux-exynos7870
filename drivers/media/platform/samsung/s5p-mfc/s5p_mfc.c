@@ -1120,7 +1120,7 @@ static int s5p_mfc_release(struct file *file)
 	if (dev && ctx->type == MFCINST_DECODER)
 		s5p_mfc_dec_drop_header(ctx);
 	else
-		kfree(ctx->hdr);
+		kvfree(ctx->hdr);
 	s5p_mfc_dec_ctrls_delete(ctx);
 	v4l2_fh_del(&ctx->fh, file);
 	/* vdev is gone if dev is null */
