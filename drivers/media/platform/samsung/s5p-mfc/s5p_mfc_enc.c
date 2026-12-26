@@ -1329,6 +1329,12 @@ static int enc_post_frame_start(struct s5p_mfc_ctx *ctx)
 	}
 
 	src_ready = true;
+	/*
+	 * s5p_mfc_stop_streaming() waits for this interrupt: another try_run
+	 * for this context would clear int_cond before it is seen.
+	 */
+	if (ctx->state == MFCINST_ABORT)
+		src_ready = false;
 	if (ctx->state == MFCINST_RUNNING && ctx->src_queue_cnt == 0)
 		src_ready = false;
 	if (ctx->state == MFCINST_FINISHING && ctx->ref_queue_cnt == 0)
@@ -1680,10 +1686,7 @@ static int vidioc_qbuf(struct file *file, void *priv, struct v4l2_buffer *buf)
 		return -EIO;
 	}
 	if (buf->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE) {
-		if (ctx->state == MFCINST_FINISHING) {
-			mfc_err("Call on QBUF after EOS command\n");
-			return -EIO;
-		}
+		/* During a drain it waits until V4L2_ENC_CMD_START. */
 		return vb2_qbuf(&ctx->vq_src, NULL, buf);
 	} else if (buf->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE) {
 		return vb2_qbuf(&ctx->vq_dst, NULL, buf);
@@ -1954,21 +1957,24 @@ static int s5p_mfc_enc_s_ctrl(struct v4l2_ctrl *ctrl)
 	case V4L2_CID_MPEG_VIDEO_H264_PROFILE:
 		switch (ctrl->val) {
 		case V4L2_MPEG_VIDEO_H264_PROFILE_MAIN:
-			p->codec.h264.profile =
+			p->codec.h264.profile = IS_MFCV6_PLUS(dev) ?
+					S5P_FIMV_ENC_PROFILE_H264_MAIN_V6 :
 					S5P_FIMV_ENC_PROFILE_H264_MAIN;
 			break;
 		case V4L2_MPEG_VIDEO_H264_PROFILE_HIGH:
-			p->codec.h264.profile =
+			p->codec.h264.profile = IS_MFCV6_PLUS(dev) ?
+					S5P_FIMV_ENC_PROFILE_H264_HIGH_V6 :
 					S5P_FIMV_ENC_PROFILE_H264_HIGH;
 			break;
 		case V4L2_MPEG_VIDEO_H264_PROFILE_BASELINE:
-			p->codec.h264.profile =
+			p->codec.h264.profile = IS_MFCV6_PLUS(dev) ?
+				S5P_FIMV_ENC_PROFILE_H264_BASELINE_V6 :
 				S5P_FIMV_ENC_PROFILE_H264_BASELINE;
 			break;
 		case V4L2_MPEG_VIDEO_H264_PROFILE_CONSTRAINED_BASELINE:
 			if (IS_MFCV6_PLUS(dev))
 				p->codec.h264.profile =
-				S5P_FIMV_ENC_PROFILE_H264_CONSTRAINED_BASELINE;
+				S5P_FIMV_ENC_PROFILE_H264_CONSTRAINED_BASELINE_V6;
 			else
 				ret = -EINVAL;
 			break;
@@ -2371,6 +2377,17 @@ static int vidioc_try_encoder_cmd(struct file *file, void *priv,
 	return cmd->flags ? -EINVAL : 0;
 }
 
+/*
+ * After a drain the firmware takes no more pictures: it has finished the
+ * sequence. Go on with a new instance, which starts with headers and an IDR.
+ */
+static int s5p_mfc_enc_restart(struct s5p_mfc_ctx *ctx)
+{
+	s5p_mfc_close_mfc_inst(ctx->dev, ctx);
+	ctx->state = MFCINST_INIT;
+	return s5p_mfc_open_mfc_inst(ctx->dev, ctx);
+}
+
 static int vidioc_encoder_cmd(struct file *file, void *priv,
 			      struct v4l2_encoder_cmd *cmd)
 {
@@ -2378,6 +2395,8 @@ static int vidioc_encoder_cmd(struct file *file, void *priv,
 	struct s5p_mfc_dev *dev = ctx->dev;
 	struct s5p_mfc_buf *buf;
 	unsigned long flags;
+	bool restart;
+	int ret;
 
 	switch (cmd->cmd) {
 	case V4L2_ENC_CMD_STOP:
@@ -2412,12 +2431,17 @@ static int vidioc_encoder_cmd(struct file *file, void *priv,
 			return -EINVAL;
 
 		spin_lock_irqsave(&dev->irqlock, flags);
-		if (ctx->state == MFCINST_FINISHED ||
-		    ctx->state == MFCINST_FINISHING)
+		restart = ctx->state == MFCINST_FINISHED;
+		if (ctx->state == MFCINST_FINISHING)
 			ctx->state = MFCINST_RUNNING;
 		ctx->enc_last_pending = false;
 		spin_unlock_irqrestore(&dev->irqlock, flags);
 		vb2_clear_last_buffer_dequeued(&ctx->vq_dst);
+		if (restart) {
+			ret = s5p_mfc_enc_restart(ctx);
+			if (ret)
+				return ret;
+		}
 		if (s5p_mfc_ctx_ready(ctx))
 			set_work_bit_irqsave(ctx);
 		s5p_mfc_hw_call(dev->mfc_ops, try_run, dev);
@@ -2719,6 +2743,10 @@ static int s5p_mfc_start_streaming(struct vb2_queue *q, unsigned int count)
 	struct s5p_mfc_ctx *ctx = vb2_get_drv_priv(q);
 	struct s5p_mfc_dev *dev = ctx->dev;
 
+	/* The queues were stopped after a drain, and start again. */
+	if (ctx->state == MFCINST_FINISHED && s5p_mfc_enc_restart(ctx))
+		return -EIO;
+
 	if (IS_MFCV6_PLUS(dev) &&
 			(q->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE)) {
 
@@ -2754,15 +2782,22 @@ static void s5p_mfc_stop_streaming(struct vb2_queue *q)
 	 * the middle of the stream. The instance stays usable; only a stop
 	 * after the drain leaves it finished.
 	 */
-	enum s5p_mfc_inst_state prev = ctx->state;
+	enum s5p_mfc_inst_state prev;
+	bool wait = false;
 
+	/* The interrupt may end the frame, or start the next, at any time. */
+	spin_lock_irqsave(&dev->irqlock, flags);
+	prev = ctx->state;
 	if ((ctx->state == MFCINST_FINISHING ||
 		ctx->state == MFCINST_RUNNING) &&
 		dev->curr_ctx == ctx->num && dev->hw_lock) {
 		ctx->state = MFCINST_ABORT;
+		wait = true;
+	}
+	spin_unlock_irqrestore(&dev->irqlock, flags);
+	if (wait)
 		s5p_mfc_wait_for_done_ctx(ctx, S5P_MFC_R2H_CMD_FRAME_DONE_RET,
 					  0);
-	}
 	if (prev == MFCINST_RUNNING || prev == MFCINST_HEAD_PRODUCED) {
 		ctx->state = prev;
 		/* The references are gone with the buffers: restart on an IDR. */
@@ -2819,7 +2854,7 @@ static void s5p_mfc_buf_queue(struct vb2_buffer *vb)
 		spin_unlock_irqrestore(&dev->irqlock, flags);
 	} else if (vq->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE) {
 		mfc_buf = &ctx->src_bufs[vb->index];
-		mfc_buf->flags &= ~MFC_BUF_FLAG_USED;
+		mfc_buf->flags &= ~(MFC_BUF_FLAG_USED | MFC_BUF_FLAG_EOS);
 		spin_lock_irqsave(&dev->irqlock, flags);
 		list_add_tail(&mfc_buf->list, &ctx->src_queue);
 		ctx->src_queue_cnt++;

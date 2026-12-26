@@ -1127,9 +1127,9 @@ static int s5p_mfc_set_enc_params_h264(struct s5p_mfc_ctx *ctx)
 			mfc_debug(2, "Set Level 5.1 for UHD\n");
 			p_h264->level = 51;
 		}
-		if (p_h264->profile != 0x2) {
+		if (p_h264->profile != S5P_FIMV_ENC_PROFILE_H264_HIGH_V6) {
 			mfc_debug(2, "Set High profile for UHD\n");
-			p_h264->profile = 0x2;
+			p_h264->profile = S5P_FIMV_ENC_PROFILE_H264_HIGH_V6;
 		}
 	}
 
@@ -1588,6 +1588,7 @@ static int s5p_mfc_set_enc_params_vp8(struct s5p_mfc_ctx *ctx)
 	}
 
 	/* frame QP */
+	reg = readl(mfc_regs->e_rc_config);
 	reg &= ~(0x7F);
 	reg |= p_vp8->rc_frame_qp & 0x7F;
 	writel(reg, mfc_regs->e_rc_config);
@@ -1769,13 +1770,15 @@ static int s5p_mfc_set_enc_params_hevc(struct s5p_mfc_ctx *ctx)
 	reg |= p_hevc->rc_frame_qp;
 	writel(reg, mfc_regs->e_rc_config);
 
-	/* frame rate */
+	/* frame rate: of VIDIOC_S_PARM as for the other codecs, or the control */
 	if (p->rc_frame) {
-		reg = 0;
-		reg &= ~(0xFFFF << 16);
-		reg |= ((p_hevc->rc_framerate) << 16);
-		reg &= ~(0xFFFF);
-		reg |= FRAME_DELTA_DEFAULT;
+		if (p->rc_framerate_num && p->rc_framerate_denom) {
+			reg = (p->rc_framerate_num & 0xFFFF) << 16;
+			reg |= p->rc_framerate_denom & 0xFFFF;
+		} else {
+			reg = p_hevc->rc_framerate << 16;
+			reg |= FRAME_DELTA_DEFAULT;
+		}
 		writel(reg, mfc_regs->e_rc_frame_rate);
 	}
 
@@ -2074,8 +2077,8 @@ static inline int s5p_mfc_run_enc_frame(struct s5p_mfc_ctx *ctx)
 		return -EAGAIN;
 	}
 
-	if (list_empty(&ctx->src_queue)) {
-		/* send null frame */
+	if (list_empty(&ctx->src_queue) || ctx->state == MFCINST_FINISHING) {
+		/* send null frame: what was queued during the drain waits */
 		s5p_mfc_set_enc_frame_buffer_v6(ctx, 0, 0, 0);
 		src_mb = NULL;
 	} else {

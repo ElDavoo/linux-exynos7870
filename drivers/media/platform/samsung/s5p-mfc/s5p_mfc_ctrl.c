@@ -312,10 +312,12 @@ int s5p_mfc_sleep(struct s5p_mfc_dev *dev)
 	ret = s5p_mfc_hw_call(dev->mfc_cmds, sleep_cmd, dev);
 	if (ret) {
 		mfc_err("Failed to send command to MFC - timeout\n");
+		s5p_mfc_clock_off(dev);
 		return ret;
 	}
 	if (s5p_mfc_wait_for_done_dev(dev, S5P_MFC_R2H_CMD_SLEEP_RET)) {
 		mfc_err("Failed to sleep\n");
+		s5p_mfc_clock_off(dev);
 		return -EIO;
 	}
 	s5p_mfc_clock_off(dev);
@@ -338,6 +340,8 @@ static int s5p_mfc_v8_wait_wakeup(struct s5p_mfc_dev *dev)
 	/* Release reset signal to the RISC */
 	dev->risc_on = 1;
 	mfc_write(dev, 0x1, S5P_FIMV_RISC_ON_V6);
+	if (IS_MFCV10_PLUS(dev))
+		mfc_write(dev, 0x0, S5P_FIMV_MFC_CLOCK_OFF_V10);
 
 	if (s5p_mfc_wait_for_done_dev(dev, S5P_MFC_R2H_CMD_FW_STATUS_RET)) {
 		mfc_err("Failed to reset MFCV8\n");
