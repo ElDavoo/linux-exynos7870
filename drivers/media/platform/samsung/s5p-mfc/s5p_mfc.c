@@ -127,6 +127,19 @@ static void wake_up_dev(struct s5p_mfc_dev *dev, unsigned int reason,
 	wake_up(&dev->queue);
 }
 
+/*
+ * The hardware is free: start the next job, or tell s5p_mfc_suspend(), which
+ * waits for it. The jobs go on after resume.
+ */
+static void s5p_mfc_run_next(struct s5p_mfc_dev *dev, unsigned int reason,
+			     unsigned int err)
+{
+	if (test_bit(0, &dev->enter_suspend))
+		wake_up_dev(dev, reason, err);
+	else
+		s5p_mfc_hw_call(dev->mfc_ops, try_run, dev);
+}
+
 void s5p_mfc_cleanup_queue(struct list_head *lh, struct vb2_queue *vq)
 {
 	struct s5p_mfc_buf *b;
@@ -417,7 +430,7 @@ static void s5p_mfc_handle_frame(struct s5p_mfc_ctx *ctx,
 		wake_up_ctx(ctx, reason, err);
 		WARN_ON(test_and_clear_bit(0, &dev->hw_lock) == 0);
 		s5p_mfc_clock_off(dev);
-		s5p_mfc_hw_call(dev->mfc_ops, try_run, dev);
+		s5p_mfc_run_next(dev, reason, err);
 		return;
 	}
 	if (ctx->dpb_flush_flag)
@@ -502,11 +515,7 @@ leave_handle_frame:
 	wake_up_ctx(ctx, reason, err);
 	WARN_ON(test_and_clear_bit(0, &dev->hw_lock) == 0);
 	s5p_mfc_clock_off(dev);
-	/* if suspending, wake up device and do not try_run again*/
-	if (test_bit(0, &dev->enter_suspend))
-		wake_up_dev(dev, reason, err);
-	else
-		s5p_mfc_hw_call(dev->mfc_ops, try_run, dev);
+	s5p_mfc_run_next(dev, reason, err);
 }
 
 /* Error handling for interrupt */
@@ -642,7 +651,7 @@ static void s5p_mfc_handle_seq_done(struct s5p_mfc_ctx *ctx,
 		set_work_bit(ctx);
 	WARN_ON(test_and_clear_bit(0, &dev->hw_lock) == 0);
 	s5p_mfc_clock_off(dev);
-	s5p_mfc_hw_call(dev->mfc_ops, try_run, dev);
+	s5p_mfc_run_next(dev, reason, err);
 	wake_up_ctx(ctx, reason, err);
 }
 
@@ -682,7 +691,7 @@ static void s5p_mfc_handle_init_buffers(struct s5p_mfc_ctx *ctx,
 		wake_up(&ctx->queue);
 		if (ctx->src_queue_cnt >= 1 && ctx->dst_queue_cnt >= 1)
 			set_work_bit_irqsave(ctx);
-		s5p_mfc_hw_call(dev->mfc_ops, try_run, dev);
+		s5p_mfc_run_next(dev, reason, err);
 	} else {
 		WARN_ON(test_and_clear_bit(0, &dev->hw_lock) == 0);
 
@@ -692,7 +701,9 @@ static void s5p_mfc_handle_init_buffers(struct s5p_mfc_ctx *ctx,
 	}
 }
 
-static void s5p_mfc_handle_stream_complete(struct s5p_mfc_ctx *ctx)
+static void s5p_mfc_handle_stream_complete(struct s5p_mfc_ctx *ctx,
+					   unsigned int reason,
+					   unsigned int err)
 {
 	struct s5p_mfc_dev *dev = ctx->dev;
 	struct s5p_mfc_buf *mb_entry;
@@ -721,7 +732,7 @@ static void s5p_mfc_handle_stream_complete(struct s5p_mfc_ctx *ctx)
 
 	s5p_mfc_clock_off(dev);
 	wake_up(&ctx->queue);
-	s5p_mfc_hw_call(dev->mfc_ops, try_run, dev);
+	s5p_mfc_run_next(dev, reason, err);
 }
 
 /* Interrupt processing */
@@ -766,14 +777,14 @@ static irqreturn_t s5p_mfc_irq(int irq, void *priv)
 			if (ctx->state == MFCINST_FINISHING &&
 						list_empty(&ctx->ref_queue)) {
 				s5p_mfc_hw_call(dev->mfc_ops, clear_int_flags, dev);
-				s5p_mfc_handle_stream_complete(ctx);
+				s5p_mfc_handle_stream_complete(ctx, reason, err);
 				break;
 			}
 			s5p_mfc_hw_call(dev->mfc_ops, clear_int_flags, dev);
 			WARN_ON(test_and_clear_bit(0, &dev->hw_lock) == 0);
 			s5p_mfc_clock_off(dev);
 			wake_up_ctx(ctx, reason, err);
-			s5p_mfc_hw_call(dev->mfc_ops, try_run, dev);
+			s5p_mfc_run_next(dev, reason, err);
 		} else {
 			s5p_mfc_handle_frame(ctx, reason, err);
 		}
@@ -813,7 +824,7 @@ static irqreturn_t s5p_mfc_irq(int irq, void *priv)
 		s5p_mfc_hw_call(dev->mfc_ops, clear_int_flags, dev);
 		ctx->int_type = reason;
 		ctx->int_err = err;
-		s5p_mfc_handle_stream_complete(ctx);
+		s5p_mfc_handle_stream_complete(ctx, reason, err);
 		break;
 
 	case S5P_MFC_R2H_CMD_DPB_FLUSH_RET:
@@ -825,7 +836,7 @@ static irqreturn_t s5p_mfc_irq(int irq, void *priv)
 		s5p_mfc_hw_call(dev->mfc_ops, clear_int_flags, dev);
 		set_work_bit(ctx);
 		WARN_ON(test_and_clear_bit(0, &dev->hw_lock) == 0);
-		s5p_mfc_hw_call(dev->mfc_ops, try_run, dev);
+		s5p_mfc_run_next(dev, reason, err);
 		break;
 
 	case S5P_MFC_R2H_CMD_NAL_ABORT_RET:
@@ -853,7 +864,7 @@ irq_cleanup_hw:
 	clear_work_bit(ctx);
 	wake_up(&ctx->queue);
 
-	s5p_mfc_hw_call(dev->mfc_ops, try_run, dev);
+	s5p_mfc_run_next(dev, reason, err);
 	spin_unlock(&dev->irqlock);
 	mfc_debug(2, "Exit via irq_cleanup_hw\n");
 	return IRQ_HANDLED;
@@ -1634,6 +1645,7 @@ static int s5p_mfc_suspend(struct device *dev)
 		if (ret == 0) {
 			mfc_err("Waiting for hardware to finish timed out\n");
 			clear_bit(0, &m_dev->enter_suspend);
+			s5p_mfc_hw_call(m_dev->mfc_ops, try_run, m_dev);
 			return -EIO;
 		}
 	}
@@ -1642,6 +1654,7 @@ static int s5p_mfc_suspend(struct device *dev)
 	if (ret) {
 		clear_bit(0, &m_dev->enter_suspend);
 		clear_bit(0, &m_dev->hw_lock);
+		s5p_mfc_hw_call(m_dev->mfc_ops, try_run, m_dev);
 	}
 	return ret;
 }
@@ -1649,10 +1662,16 @@ static int s5p_mfc_suspend(struct device *dev)
 static int s5p_mfc_resume(struct device *dev)
 {
 	struct s5p_mfc_dev *m_dev = dev_get_drvdata(dev);
+	int ret;
 
 	if (m_dev->num_inst == 0)
 		return 0;
-	return s5p_mfc_wakeup(m_dev);
+	ret = s5p_mfc_wakeup(m_dev);
+	if (ret)
+		return ret;
+	/* No interrupt does this for the buffers that were waiting. */
+	s5p_mfc_hw_call(m_dev->mfc_ops, try_run, m_dev);
+	return 0;
 }
 #endif
 

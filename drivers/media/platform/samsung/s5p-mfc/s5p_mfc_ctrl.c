@@ -312,10 +312,12 @@ int s5p_mfc_sleep(struct s5p_mfc_dev *dev)
 	ret = s5p_mfc_hw_call(dev->mfc_cmds, sleep_cmd, dev);
 	if (ret) {
 		mfc_err("Failed to send command to MFC - timeout\n");
+		s5p_mfc_clock_off(dev);
 		return ret;
 	}
 	if (s5p_mfc_wait_for_done_dev(dev, S5P_MFC_R2H_CMD_SLEEP_RET)) {
 		mfc_err("Failed to sleep\n");
+		s5p_mfc_clock_off(dev);
 		return -EIO;
 	}
 	s5p_mfc_clock_off(dev);
