@@ -2231,13 +2231,15 @@ static void dw_mci_push_data16(struct dw_mci *host, void *buf, int cnt)
 		buf = pdata;
 	}
 	/* put anything remaining in the part_buf */
-	if (cnt) {
+	if (cnt)
 		dw_mci_set_part_bytes(host, buf, cnt);
-		 /* Push data if we have reached the expected data length */
-		if ((data->bytes_xfered + init_cnt) ==
-		    (data->blksz * data->blocks))
-			mci_fifo_writew(host->fifo_reg, host->part_buf16);
-	}
+	/*
+	 * Push data if we have reached the expected data length. The last bytes
+	 * may also have gone into a part_buf that was not empty: cnt is 0 then.
+	 */
+	if (host->part_buf_count &&
+	    (data->bytes_xfered + init_cnt) == (data->blksz * data->blocks))
+		mci_fifo_writew(host->fifo_reg, host->part_buf16);
 }
 
 static void dw_mci_pull_data16(struct dw_mci *host, void *buf, int cnt)
@@ -2314,13 +2316,15 @@ static void dw_mci_push_data32(struct dw_mci *host, void *buf, int cnt)
 		buf = pdata;
 	}
 	/* put anything remaining in the part_buf */
-	if (cnt) {
+	if (cnt)
 		dw_mci_set_part_bytes(host, buf, cnt);
-		 /* Push data if we have reached the expected data length */
-		if ((data->bytes_xfered + init_cnt) ==
-		    (data->blksz * data->blocks))
-			mci_fifo_writel(host->fifo_reg, host->part_buf32);
-	}
+	/*
+	 * Push data if we have reached the expected data length. The last bytes
+	 * may also have gone into a part_buf that was not empty: cnt is 0 then.
+	 */
+	if (host->part_buf_count &&
+	    (data->bytes_xfered + init_cnt) == (data->blksz * data->blocks))
+		mci_fifo_writel(host->fifo_reg, host->part_buf32);
 }
 
 static void dw_mci_pull_data32(struct dw_mci *host, void *buf, int cnt)
@@ -2398,13 +2402,15 @@ static void dw_mci_push_data64(struct dw_mci *host, void *buf, int cnt)
 		buf = pdata;
 	}
 	/* put anything remaining in the part_buf */
-	if (cnt) {
+	if (cnt)
 		dw_mci_set_part_bytes(host, buf, cnt);
-		/* Push data if we have reached the expected data length */
-		if ((data->bytes_xfered + init_cnt) ==
-		    (data->blksz * data->blocks))
-			mci_fifo_writeq(host->fifo_reg, host->part_buf);
-	}
+	/*
+	 * Push data if we have reached the expected data length. The last bytes
+	 * may also have gone into a part_buf that was not empty: cnt is 0 then.
+	 */
+	if (host->part_buf_count &&
+	    (data->bytes_xfered + init_cnt) == (data->blksz * data->blocks))
+		mci_fifo_writeq(host->fifo_reg, host->part_buf);
 }
 
 static void dw_mci_pull_data64(struct dw_mci *host, void *buf, int cnt)
@@ -2483,13 +2489,15 @@ static void dw_mci_push_data64_32(struct dw_mci *host, void *buf, int cnt)
 		buf = pdata;
 	}
 	/* put anything remaining in the part_buf */
-	if (cnt) {
+	if (cnt)
 		dw_mci_set_part_bytes(host, buf, cnt);
-		/* Push data if we have reached the expected data length */
-		if ((data->bytes_xfered + init_cnt) ==
-		    (data->blksz * data->blocks))
-			mci_fifo_l_writeq(host->fifo_reg, host->part_buf);
-	}
+	/*
+	 * Push data if we have reached the expected data length. The last bytes
+	 * may also have gone into a part_buf that was not empty: cnt is 0 then.
+	 */
+	if (host->part_buf_count &&
+	    (data->bytes_xfered + init_cnt) == (data->blksz * data->blocks))
+		mci_fifo_l_writeq(host->fifo_reg, host->part_buf);
 }
 
 static void dw_mci_pull_data64_32(struct dw_mci *host, void *buf, int cnt)
