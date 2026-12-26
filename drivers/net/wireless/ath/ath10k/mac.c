@@ -3968,6 +3968,16 @@ static void ath10k_mac_tx_h_fill_cb(struct ath10k *ar,
 		cb->flags |= ATH10K_SKB_F_RAW_TX;
 	}
 
+	/* A frame injected through a monitor interface goes out as it is, if
+	 * the firmware can do that.
+	 */
+	if (vif->type == NL80211_IFTYPE_MONITOR &&
+	    test_bit(ATH10K_FW_FEATURE_RAW_MODE_SUPPORT,
+		     ar->running_fw->fw_file.fw_features)) {
+		cb->flags |= ATH10K_SKB_F_NO_HWCRYPT;
+		cb->flags |= ATH10K_SKB_F_RAW_TX;
+	}
+
 finish_cb_fill:
 	cb->vif = vif;
 	cb->txq = txq;
