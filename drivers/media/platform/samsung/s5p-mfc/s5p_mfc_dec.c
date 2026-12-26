@@ -1074,6 +1074,9 @@ static int vidioc_decoder_cmd(struct file *file, void *priv,
 			ctx->state = MFCINST_RUNNING;
 		spin_unlock_irqrestore(&dev->irqlock, flags);
 		vb2_clear_last_buffer_dequeued(&ctx->vq_dst);
+		if (s5p_mfc_ctx_ready(ctx))
+			set_work_bit_irqsave(ctx);
+		s5p_mfc_hw_call(dev->mfc_ops, try_run, dev);
 		break;
 	default:
 		return -EINVAL;
