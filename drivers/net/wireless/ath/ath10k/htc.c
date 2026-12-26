@@ -707,6 +707,14 @@ static void ath10k_htc_send_one_skb(struct ath10k_htc_ep *ep, struct sk_buff *sk
 		   ret, ep->eid, skb->len, skb_queue_len(&ep->tx_req_head));
 }
 
+static int ath10k_htc_max_tx_bundle_len(const struct ath10k_htc_ep *ep)
+{
+	int num = min(ATH10K_MAX_MSG_PER_HTC_TX_BUNDLE,
+		      ATH10K_MAX_LEN_HTC_TX_BUNDLE / ep->tx_credit_size);
+
+	return num * ep->tx_credit_size;
+}
+
 static int ath10k_htc_send_bundle_skbs(struct ath10k_htc_ep *ep)
 {
 	struct ath10k_htc *htc = ep->htc;
@@ -723,7 +731,7 @@ static int ath10k_htc_send_bundle_skbs(struct ath10k_htc_ep *ep)
 	    ep->tx_credits < ATH10K_MIN_CREDIT_PER_HTC_TX_BUNDLE)
 		return 0;
 
-	bundles_left = ATH10K_MAX_MSG_PER_HTC_TX_BUNDLE * ep->tx_credit_size;
+	bundles_left = ath10k_htc_max_tx_bundle_len(ep);
 	bundle_skb = dev_alloc_skb(bundles_left);
 
 	if (!bundle_skb)
@@ -774,8 +782,7 @@ static int ath10k_htc_send_bundle_skbs(struct ath10k_htc_ep *ep)
 				return 0;
 			}
 
-			bundles_left =
-				ATH10K_MAX_MSG_PER_HTC_TX_BUNDLE * ep->tx_credit_size;
+			bundles_left = ath10k_htc_max_tx_bundle_len(ep);
 			bundle_skb = dev_alloc_skb(bundles_left);
 
 			if (!bundle_skb) {

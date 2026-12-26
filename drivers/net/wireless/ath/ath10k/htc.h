@@ -132,6 +132,12 @@ enum ath10k_htc_conn_svc_status {
 };
 
 #define ATH10K_MAX_MSG_PER_HTC_TX_BUNDLE        32
+
+/* An HTT bundle is written so that it ends at the end of the mailbox range of
+ * the SDIO device, which is only 36 KB long, see ATH10K_HIF_MBOX1_EXT_WIDTH. A
+ * longer one would begin in the range of another mailbox.
+ */
+#define ATH10K_MAX_LEN_HTC_TX_BUNDLE            (36 * 1024)
 #define ATH10K_MIN_MSG_PER_HTC_TX_BUNDLE        2
 #define ATH10K_MIN_CREDIT_PER_HTC_TX_BUNDLE     2
 

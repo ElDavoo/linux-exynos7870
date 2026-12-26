@@ -1106,6 +1106,67 @@ static void ath10k_htt_rx_h_rates(struct ath10k *ar,
 	}
 }
 
+/* High latency devices have no rx descriptor, but the rx indication has the
+ * same fields of the PLCP header.
+ */
+static void ath10k_htt_rx_h_rates_hl(struct ath10k *ar,
+				     struct ieee80211_rx_status *status,
+				     const struct htt_rx_indication_ppdu *ppdu)
+{
+	u32 sig1 = MS(__le32_to_cpu(ppdu->info1), HTT_RX_INDICATION_INFO1_VHT_SIG_A1);
+	u32 sig2 = MS(__le32_to_cpu(ppdu->info2), HTT_RX_INDICATION_INFO2_VHT_SIG_A1);
+	struct ieee80211_supported_band *sband;
+	u8 mcs, rate;
+	bool cck;
+
+	if (!(ppdu->info0 & HTT_RX_INDICATION_INFO0_START_VALID))
+		return;
+
+	switch (MS(__le32_to_cpu(ppdu->info1), HTT_RX_INDICATION_INFO1_PREAMBLE_TYPE)) {
+	case HTT_RX_LEGACY:
+		if (!status->freq)
+			return;
+
+		cck = ppdu->info0 & HTT_RX_INDICATION_INFO0_LEGACY_RATE_CCK;
+		rate = MS(ppdu->info0, HTT_RX_INDICATION_INFO0_LEGACY_RATE);
+		rate &= ~RX_PPDU_START_RATE_FLAG;
+
+		sband = &ar->mac.sbands[status->band];
+		status->rate_idx = ath10k_mac_hw_rate_to_idx(sband, rate, cck);
+		break;
+	case HTT_RX_HT:
+	case HTT_RX_HT_WITH_TXBF:
+		/* HT-SIG1: MCS, 40 MHz; HT-SIG2: short GI */
+		status->rate_idx = sig1 & 0x1f;
+		status->encoding = RX_ENC_HT;
+		if (sig1 & BIT(7))
+			status->bw = RATE_INFO_BW_40;
+		if (sig2 & BIT(7))
+			status->enc_flags |= RX_ENC_FLAG_SHORT_GI;
+		break;
+	case HTT_RX_VHT:
+	case HTT_RX_VHT_WITH_TXBF:
+		/* VHT-SIG-A1: bandwidth, STBC, group, streams; A2: short GI,
+		 * MCS. It is not known for frames to several users.
+		 */
+		mcs = GROUP_ID_IS_SU_MIMO((sig1 >> 4) & 0x3f) ? (sig2 >> 4) & 0xf : 0;
+		if (mcs > 9)
+			return;
+
+		status->rate_idx = mcs;
+		status->nss = 1;
+		if (GROUP_ID_IS_SU_MIMO((sig1 >> 4) & 0x3f))
+			status->nss += ((sig1 >> 10) & 0x7) >> ((sig1 >> 3) & 1);
+		status->encoding = RX_ENC_VHT;
+		status->bw = ath10k_bw_to_mac80211_bw(sig1 & 3);
+		if (sig2 & BIT(0))
+			status->enc_flags |= RX_ENC_FLAG_SHORT_GI;
+		break;
+	default:
+		break;
+	}
+}
+
 static struct ieee80211_channel *
 ath10k_htt_rx_h_peer_channel(struct ath10k *ar, struct htt_rx_desc *rxd)
 {
@@ -2578,6 +2639,8 @@ static bool ath10k_htt_rx_proc_rx_ind_hl(struct ath10k_htt *htt,
 		rx_status->band = ch->band;
 		rx_status->freq = ch->center_freq;
 	}
+	ath10k_htt_rx_h_rates_hl(ar, rx_status, &rx->ppdu);
+
 	if (rx->fw_desc.flags & FW_RX_DESC_FLAGS_LAST_MSDU)
 		rx_status->flag &= ~RX_FLAG_AMSDU_MORE;
 	else
