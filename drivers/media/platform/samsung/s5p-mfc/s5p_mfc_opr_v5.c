@@ -1209,8 +1209,8 @@ static int s5p_mfc_run_enc_frame(struct s5p_mfc_ctx *ctx)
 		mfc_debug(2, "no dst buffers\n");
 		return -EAGAIN;
 	}
-	if (list_empty(&ctx->src_queue)) {
-		/* send null frame */
+	if (list_empty(&ctx->src_queue) || ctx->state == MFCINST_FINISHING) {
+		/* send null frame: what was queued during the drain waits */
 		s5p_mfc_set_enc_frame_buffer_v5(ctx, dev->dma_base[BANK_R_CTX],
 						dev->dma_base[BANK_R_CTX], 0);
 		src_mb = NULL;

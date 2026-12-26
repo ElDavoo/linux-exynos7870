@@ -1686,10 +1686,7 @@ static int vidioc_qbuf(struct file *file, void *priv, struct v4l2_buffer *buf)
 		return -EIO;
 	}
 	if (buf->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE) {
-		if (ctx->state == MFCINST_FINISHING) {
-			mfc_err("Call on QBUF after EOS command\n");
-			return -EIO;
-		}
+		/* During a drain it waits until V4L2_ENC_CMD_START. */
 		return vb2_qbuf(&ctx->vq_src, NULL, buf);
 	} else if (buf->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE) {
 		return vb2_qbuf(&ctx->vq_dst, NULL, buf);
@@ -2380,6 +2377,17 @@ static int vidioc_try_encoder_cmd(struct file *file, void *priv,
 	return cmd->flags ? -EINVAL : 0;
 }
 
+/*
+ * After a drain the firmware takes no more pictures: it has finished the
+ * sequence. Go on with a new instance, which starts with headers and an IDR.
+ */
+static int s5p_mfc_enc_restart(struct s5p_mfc_ctx *ctx)
+{
+	s5p_mfc_close_mfc_inst(ctx->dev, ctx);
+	ctx->state = MFCINST_INIT;
+	return s5p_mfc_open_mfc_inst(ctx->dev, ctx);
+}
+
 static int vidioc_encoder_cmd(struct file *file, void *priv,
 			      struct v4l2_encoder_cmd *cmd)
 {
@@ -2387,6 +2395,8 @@ static int vidioc_encoder_cmd(struct file *file, void *priv,
 	struct s5p_mfc_dev *dev = ctx->dev;
 	struct s5p_mfc_buf *buf;
 	unsigned long flags;
+	bool restart;
+	int ret;
 
 	switch (cmd->cmd) {
 	case V4L2_ENC_CMD_STOP:
@@ -2421,12 +2431,17 @@ static int vidioc_encoder_cmd(struct file *file, void *priv,
 			return -EINVAL;
 
 		spin_lock_irqsave(&dev->irqlock, flags);
-		if (ctx->state == MFCINST_FINISHED ||
-		    ctx->state == MFCINST_FINISHING)
+		restart = ctx->state == MFCINST_FINISHED;
+		if (ctx->state == MFCINST_FINISHING)
 			ctx->state = MFCINST_RUNNING;
 		ctx->enc_last_pending = false;
 		spin_unlock_irqrestore(&dev->irqlock, flags);
 		vb2_clear_last_buffer_dequeued(&ctx->vq_dst);
+		if (restart) {
+			ret = s5p_mfc_enc_restart(ctx);
+			if (ret)
+				return ret;
+		}
 		if (s5p_mfc_ctx_ready(ctx))
 			set_work_bit_irqsave(ctx);
 		s5p_mfc_hw_call(dev->mfc_ops, try_run, dev);
@@ -2727,6 +2742,10 @@ static int s5p_mfc_start_streaming(struct vb2_queue *q, unsigned int count)
 {
 	struct s5p_mfc_ctx *ctx = vb2_get_drv_priv(q);
 	struct s5p_mfc_dev *dev = ctx->dev;
+
+	/* The queues were stopped after a drain, and start again. */
+	if (ctx->state == MFCINST_FINISHED && s5p_mfc_enc_restart(ctx))
+		return -EIO;
 
 	if (IS_MFCV6_PLUS(dev) &&
 			(q->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE)) {

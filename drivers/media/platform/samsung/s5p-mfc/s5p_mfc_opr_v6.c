@@ -2077,8 +2077,8 @@ static inline int s5p_mfc_run_enc_frame(struct s5p_mfc_ctx *ctx)
 		return -EAGAIN;
 	}
 
-	if (list_empty(&ctx->src_queue)) {
-		/* send null frame */
+	if (list_empty(&ctx->src_queue) || ctx->state == MFCINST_FINISHING) {
+		/* send null frame: what was queued during the drain waits */
 		s5p_mfc_set_enc_frame_buffer_v6(ctx, 0, 0, 0);
 		src_mb = NULL;
 	} else {
