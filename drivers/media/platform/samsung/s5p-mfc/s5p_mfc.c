@@ -339,6 +339,22 @@ static void s5p_mfc_handle_frame_copy_time(struct s5p_mfc_ctx *ctx)
 	}
 }
 
+/*
+ * All instances share the registers: keep the values while they are those of
+ * this one. When the client asks, another instance may have run.
+ */
+static void s5p_mfc_dec_keep_crop(struct s5p_mfc_ctx *ctx)
+{
+	struct s5p_mfc_dev *dev = ctx->dev;
+
+	if (ctx->codec_mode != S5P_MFC_CODEC_H264_DEC &&
+	    ctx->codec_mode != S5P_MFC_CODEC_H264_MVC_DEC &&
+	    ctx->codec_mode != S5P_MFC_CODEC_HEVC_DEC)
+		return;
+	ctx->crop_info_h = s5p_mfc_hw_call(dev->mfc_ops, get_crop_info_h, ctx);
+	ctx->crop_info_v = s5p_mfc_hw_call(dev->mfc_ops, get_crop_info_v, ctx);
+}
+
 static void s5p_mfc_handle_frame_new(struct s5p_mfc_ctx *ctx, unsigned int err)
 {
 	struct s5p_mfc_dev *dev = ctx->dev;
@@ -361,6 +377,7 @@ static void s5p_mfc_handle_frame_new(struct s5p_mfc_ctx *ctx, unsigned int err)
 		ctx->after_packed_pb = 0;
 		return;
 	}
+	s5p_mfc_dec_keep_crop(ctx);
 	ctx->sequence++;
 	/*
 	 * The MFC returns address of the buffer, now we have to
@@ -576,6 +593,8 @@ static void s5p_mfc_handle_seq_done(struct s5p_mfc_ctx *ctx,
 				dev);
 		ctx->img_height = s5p_mfc_hw_call(dev->mfc_ops, get_img_height,
 				dev);
+
+		s5p_mfc_dec_keep_crop(ctx);
 
 		s5p_mfc_hw_call(dev->mfc_ops, dec_calc_dpb_size, ctx);
 

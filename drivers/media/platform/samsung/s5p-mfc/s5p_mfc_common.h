@@ -688,6 +688,10 @@ struct s5p_mfc_ctx {
 	struct s5p_mfc_priv_buf hdr_buf;
 	bool reparse;
 
+	/* the crop registers as they were for this instance, see vidioc_g_selection() */
+	u32 crop_info_h;
+	u32 crop_info_v;
+
 	struct s5p_mfc_priv_buf bank1;
 	struct s5p_mfc_priv_buf bank2;
 
