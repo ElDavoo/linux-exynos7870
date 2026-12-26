@@ -634,6 +634,10 @@ static int s5p_mfc_set_dec_stream_buffer_v6(struct s5p_mfc_ctx *ctx,
 		/* The real buffer size, with 512 bytes the firmware may read past the data. */
 		unsigned int cpb = ALIGN(ctx->dec_src_buf_size, 512);
 
+		/* the kept header has a buffer of its own */
+		if (ctx->reparse && buf_addr)
+			cpb = ctx->hdr_buf.size;
+
 		strm_size = min(strm_size, cpb - 512);
 		writel(strm_size, mfc_regs->d_stream_data_size);
 		writel(buf_addr, mfc_regs->d_cpb_buffer_addr);

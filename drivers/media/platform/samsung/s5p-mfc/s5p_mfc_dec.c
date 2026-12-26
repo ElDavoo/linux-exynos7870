@@ -672,7 +672,8 @@ static int reqbufs_capture(struct s5p_mfc_dev *dev, struct s5p_mfc_ctx *ctx,
 				s5p_mfc_release_generic_buf(dev, &ctx->hdr_buf);
 			ctx->reparse = false;
 			if (ctx->hdr) {
-				ctx->hdr_buf.size = ALIGN(ctx->dec_src_buf_size, 512);
+				/* 512 bytes the firmware may read past the data */
+				ctx->hdr_buf.size = PAGE_ALIGN(ctx->hdr_len + 512);
 				if (!s5p_mfc_alloc_generic_buf(dev, BANK_L_CTX,
 							       &ctx->hdr_buf)) {
 					memcpy(ctx->hdr_buf.virt, ctx->hdr,
