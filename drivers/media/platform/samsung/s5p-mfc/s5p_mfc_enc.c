@@ -1329,6 +1329,12 @@ static int enc_post_frame_start(struct s5p_mfc_ctx *ctx)
 	}
 
 	src_ready = true;
+	/*
+	 * s5p_mfc_stop_streaming() waits for this interrupt: another try_run
+	 * for this context would clear int_cond before it is seen.
+	 */
+	if (ctx->state == MFCINST_ABORT)
+		src_ready = false;
 	if (ctx->state == MFCINST_RUNNING && ctx->src_queue_cnt == 0)
 		src_ready = false;
 	if (ctx->state == MFCINST_FINISHING && ctx->ref_queue_cnt == 0)
@@ -2757,15 +2763,22 @@ static void s5p_mfc_stop_streaming(struct vb2_queue *q)
 	 * the middle of the stream. The instance stays usable; only a stop
 	 * after the drain leaves it finished.
 	 */
-	enum s5p_mfc_inst_state prev = ctx->state;
+	enum s5p_mfc_inst_state prev;
+	bool wait = false;
 
+	/* The interrupt may end the frame, or start the next, at any time. */
+	spin_lock_irqsave(&dev->irqlock, flags);
+	prev = ctx->state;
 	if ((ctx->state == MFCINST_FINISHING ||
 		ctx->state == MFCINST_RUNNING) &&
 		dev->curr_ctx == ctx->num && dev->hw_lock) {
 		ctx->state = MFCINST_ABORT;
+		wait = true;
+	}
+	spin_unlock_irqrestore(&dev->irqlock, flags);
+	if (wait)
 		s5p_mfc_wait_for_done_ctx(ctx, S5P_MFC_R2H_CMD_FRAME_DONE_RET,
 					  0);
-	}
 	if (prev == MFCINST_RUNNING || prev == MFCINST_HEAD_PRODUCED) {
 		ctx->state = prev;
 		/* The references are gone with the buffers: restart on an IDR. */
