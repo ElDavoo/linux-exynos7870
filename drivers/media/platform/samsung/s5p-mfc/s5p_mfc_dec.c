@@ -281,7 +281,7 @@ void s5p_mfc_dec_drop_header(struct s5p_mfc_ctx *ctx)
 {
 	if (ctx->hdr_buf.virt)
 		s5p_mfc_release_generic_buf(ctx->dev, &ctx->hdr_buf);
-	kfree(ctx->hdr);
+	kvfree(ctx->hdr);
 	ctx->hdr = NULL;
 	ctx->hdr_len = 0;
 	ctx->reparse = false;
@@ -1418,7 +1418,7 @@ static void s5p_mfc_buf_queue(struct vb2_buffer *vb)
 					vb2_get_plane_payload(vb, 0));
 
 			if (vaddr && len) {
-				ctx->hdr = kmemdup(vaddr, len, GFP_KERNEL);
+				ctx->hdr = kvmemdup(vaddr, len, GFP_KERNEL);
 				if (ctx->hdr)
 					ctx->hdr_len = len;
 			}
