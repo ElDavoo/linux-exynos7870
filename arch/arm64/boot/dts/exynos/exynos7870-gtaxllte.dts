@@ -68,3 +68,11 @@
 		     <GIC_SPI 372 IRQ_TYPE_LEVEL_HIGH>;
 	samsung,hsi2c-batcher;
 };
+
+/* The sound of calls goes from the modem into the mixer, with its own clock */
+&audmixer {
+	clocks = <&cmu_dispaud CLK_DOUT_DISPAUD_MIXER>,
+		 <&cmu_dispaud CLK_GOUT_DISPAUD_MIXER_AUD_SYSCLK>,
+		 <&cmu_dispaud CLK_GOUT_DISPAUD_CON_CP2AUD_BCK>;
+	clock-names = "audmixer_dout", "audmixer_aclk", "cp_bclk";
+};
