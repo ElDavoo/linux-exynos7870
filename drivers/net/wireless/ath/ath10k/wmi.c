@@ -19,6 +19,7 @@
 #include "wmi-ops.h"
 #include "p2p.h"
 #include "hw.h"
+#include "ftm.h"
 #include "hif.h"
 #include "txrx.h"
 
@@ -2672,6 +2673,7 @@ int ath10k_wmi_event_mgmt_rx(struct ath10k *ar, struct sk_buff *skb)
 	    ieee80211_is_disassoc(hdr->frame_control))
 		pm_wakeup_dev_event(ar->dev, ATH10K_SA_QUERY_WAKE_MS, false);
 
+	ath10k_ftm_rx(ar, skb, status->signal);
 	ieee80211_rx_ni(ar->hw, skb);
 
 	return 0;

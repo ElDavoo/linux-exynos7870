@@ -7,6 +7,7 @@
  */
 
 #include "mac.h"
+#include "ftm.h"
 
 #include <linux/export.h>
 #include <net/cfg80211.h>
@@ -4781,6 +4782,14 @@ static void ath10k_mac_op_tx(struct ieee80211_hw *hw,
 	}
 }
 
+/* a frame of the driver's own */
+void ath10k_mac_send(struct ath10k *ar, struct sk_buff *skb)
+{
+	struct ieee80211_tx_control control = {};
+
+	ath10k_mac_op_tx(ar->hw, &control, skb);
+}
+
 static void ath10k_mac_op_wake_tx_queue(struct ieee80211_hw *hw,
 					struct ieee80211_txq *txq)
 {
@@ -9534,6 +9543,8 @@ static void ath10k_mac_op_ipv6_changed(struct ieee80211_hw *hw,
 
 static const struct ieee80211_ops ath10k_ops = {
 	.tx				= ath10k_mac_op_tx,
+	.start_pmsr			= ath10k_ftm_start,
+	.abort_pmsr			= ath10k_ftm_abort,
 	.wake_tx_queue			= ath10k_mac_op_wake_tx_queue,
 	.start				= ath10k_start,
 	.stop				= ath10k_stop,
@@ -10404,6 +10415,8 @@ int ath10k_mac_register(struct ath10k *ar)
 	wiphy_ext_feature_set(ar->hw->wiphy, NL80211_EXT_FEATURE_CQM_RSSI_LIST);
 
 	ar->hw->weight_multiplier = ATH10K_AIRTIME_WEIGHT_MULTIPLIER;
+
+	ath10k_ftm_init(ar);
 
 	ret = ieee80211_register_hw(ar->hw);
 	if (ret) {

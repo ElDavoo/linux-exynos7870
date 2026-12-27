@@ -1024,7 +1024,10 @@ struct ath10k_bus_params {
 	bool hl_msdu_ids;
 };
 
+struct ath10k_ftm;
+
 struct ath10k {
+	struct ath10k_ftm *ftm;		/* distance measurements */
 	struct ath_common ath_common;
 	struct ieee80211_hw *hw;
 	struct ieee80211_ops *ops;
