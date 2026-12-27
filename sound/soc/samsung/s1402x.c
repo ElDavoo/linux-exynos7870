@@ -11,8 +11,13 @@
  * port, so a sound card must place this device as an extra codec on
  * the same DAI link as the real codec.
  *
- * Only the AP (IN1) path is implemented: CP and BT interfaces are not
- * usable without the Samsung modem/BT stack.  The block is configured
+ * The modem (CP) arrives at IN2 and is the clock provider there, at the
+ * sample rate of the call; SRC2 converts it to 48 kHz.  "Modem Call
+ * Switch" adds it to the AP stream on the way to the codec, and sends the
+ * codec's capture stream back to the modem.  The codec needs an open PCM
+ * for both directions meanwhile, playing silence is enough.
+ *
+ * The BT interface (IN3) is not implemented.  The block is configured
  * once with a static register sequence (mirroring the downstream
  * audmixer_init_mixer()), plus a small amount of per-stream state:
  * data length, 48k/192k system clock and the data-path flush.
@@ -30,9 +35,11 @@
 #include <linux/clk.h>
 #include <linux/delay.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
+#include <linux/pm_wakeup.h>
 #include <linux/regmap.h>
 #include <sound/pcm_params.h>
 #include <sound/soc.h>
@@ -46,6 +53,7 @@
 #define S1402X_01_IN1_CTL1		0x04
 #define S1402X_02_IN1_CTL2		0x08
 #define S1402X_03_IN1_CTL3		0x0c
+#define S1402X_05_IN2_CTL2		0x14
 #define S1402X_07_IN3_CTL1		0x1c
 #define S1402X_08_IN3_CTL2		0x20
 #define S1402X_09_IN3_CTL3		0x24
@@ -106,6 +114,7 @@
 
 /* S1402X_0F_DIG_EN */
 #define DIG_EN_MIX_EN			BIT(3)
+#define DIG_EN_SRC2_EN			BIT(1)
 
 /* S1402X_10_DMIX1 */
 #define DMIX1_MIX_EN2			BIT(7)
@@ -118,6 +127,9 @@
 /* S1402X_16_DOUTMX1: what the AP port transmits to the CPU */
 #define DOUTMX1_SEL_DMIX_OUT		0
 #define DOUTMX1_SEL_AIF4IN		1
+/* the same register: what the CP port transmits to the modem */
+#define DOUTMX1_CP_SHIFT		3
+#define DOUTMX1_CP_MASK			(0x7 << DOUTMX1_CP_SHIFT)
 
 /* S1402X_18_INAMP_CTL (return path codec -> mixer, 64fs 24bit) */
 #define INAMP_CTL_LRCLK_POL_SHIFT	7
@@ -144,6 +156,9 @@ struct s1402x_priv {
 	struct regmap *regmap;
 	struct clk *clk_dout;
 	struct clk *clk_aclk;
+	struct clk *clk_cp;	/* gate of the modem's bit clock */
+	struct mutex call_lock;	/* protects call */
+	bool call;
 };
 
 /* Toggle the data-path reset; call after any configuration change */
@@ -178,6 +193,7 @@ static void s1402x_init(struct s1402x_priv *priv)
 			      (I2S_DL_16BIT << INCTL2_I2S_DL_SHIFT);
 
 	regmap_write(priv->regmap, S1402X_02_IN1_CTL2, inctl2);
+	regmap_write(priv->regmap, S1402X_05_IN2_CTL2, inctl2);
 
 	regmap_write(priv->regmap, S1402X_07_IN3_CTL1,
 		     (MIXER_SLAVE << INCTL1_MASTER_SHIFT) |
@@ -371,8 +387,79 @@ static const struct snd_soc_dapm_route s1402x_dapm_routes[] = {
 	{ "AP0 Capture", NULL, "DMIX" },
 };
 
+static void s1402x_route_call(struct s1402x_priv *priv, bool on)
+{
+	regmap_update_bits(priv->regmap, S1402X_0F_DIG_EN, DIG_EN_SRC2_EN,
+			   on ? DIG_EN_SRC2_EN : 0);
+	regmap_update_bits(priv->regmap, S1402X_16_DOUTMX1, DOUTMX1_CP_MASK,
+			   on ? DOUTMX1_SEL_AIF4IN << DOUTMX1_CP_SHIFT : 0);
+	regmap_update_bits(priv->regmap, S1402X_10_DMIX1, DMIX1_MIX_EN2,
+			   on ? DMIX1_MIX_EN2 : 0);
+	s1402x_reset_data(priv);
+}
+
+static int s1402x_call_get(struct snd_kcontrol *kcontrol,
+			   struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+	struct s1402x_priv *priv = snd_soc_component_get_drvdata(component);
+
+	mutex_lock(&priv->call_lock);
+	ucontrol->value.integer.value[0] = priv->call;
+	mutex_unlock(&priv->call_lock);
+
+	return 0;
+}
+
+/*
+ * The mixer stays powered for the whole call, so that its configuration is
+ * not lost when the PCM is closed and opened again, and the system stays
+ * awake: the sound of the call stops with the codec's clock.
+ */
+static int s1402x_call_put(struct snd_kcontrol *kcontrol,
+			   struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+	struct s1402x_priv *priv = snd_soc_component_get_drvdata(component);
+	bool on = ucontrol->value.integer.value[0];
+	int ret;
+
+	guard(mutex)(&priv->call_lock);
+
+	if (on == priv->call)
+		return 0;
+
+	if (on) {
+		ret = pm_runtime_resume_and_get(priv->dev);
+		if (ret)
+			return ret;
+		ret = clk_prepare_enable(priv->clk_cp);
+		if (ret) {
+			pm_runtime_put(priv->dev);
+			return ret;
+		}
+		pm_stay_awake(priv->dev);
+		s1402x_route_call(priv, true);
+	} else {
+		s1402x_route_call(priv, false);
+		pm_relax(priv->dev);
+		clk_disable_unprepare(priv->clk_cp);
+		pm_runtime_put(priv->dev);
+	}
+	priv->call = on;
+
+	return 1;
+}
+
+static const struct snd_kcontrol_new s1402x_controls[] = {
+	SOC_SINGLE_BOOL_EXT("Modem Call Switch", 0, s1402x_call_get,
+			    s1402x_call_put),
+};
+
 static const struct snd_soc_component_driver s1402x_component = {
 	.name			= "s1402x",
+	.controls		= s1402x_controls,
+	.num_controls		= ARRAY_SIZE(s1402x_controls),
 	.dapm_widgets		= s1402x_dapm_widgets,
 	.num_dapm_widgets	= ARRAY_SIZE(s1402x_dapm_widgets),
 	.dapm_routes		= s1402x_dapm_routes,
@@ -415,6 +502,19 @@ static int s1402x_probe(struct platform_device *pdev)
 	priv->clk_aclk = devm_clk_get(dev, "audmixer_aclk");
 	if (IS_ERR(priv->clk_aclk))
 		return PTR_ERR(priv->clk_aclk);
+
+	/* only on boards with a modem */
+	priv->clk_cp = devm_clk_get_optional(dev, "cp_bclk");
+	if (IS_ERR(priv->clk_cp))
+		return PTR_ERR(priv->clk_cp);
+
+	ret = devm_mutex_init(dev, &priv->call_lock);
+	if (ret)
+		return ret;
+
+	ret = devm_device_init_wakeup(dev);
+	if (ret)
+		return ret;
 
 	ret = clk_prepare_enable(priv->clk_aclk);
 	if (ret)
@@ -463,6 +563,11 @@ static void s1402x_remove(struct platform_device *pdev)
 {
 	struct s1402x_priv *priv = platform_get_drvdata(pdev);
 
+	if (priv->call) {
+		pm_relax(priv->dev);
+		clk_disable_unprepare(priv->clk_cp);
+		pm_runtime_put_noidle(priv->dev);
+	}
 	clk_disable_unprepare(priv->clk_dout);
 	clk_disable_unprepare(priv->clk_aclk);
 }
