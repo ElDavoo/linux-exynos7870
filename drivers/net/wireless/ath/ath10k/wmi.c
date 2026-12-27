@@ -19,6 +19,7 @@
 #include "wmi-ops.h"
 #include "p2p.h"
 #include "hw.h"
+#include "ftm.h"
 #include "hif.h"
 #include "txrx.h"
 
@@ -1720,6 +1721,10 @@ void ath10k_wmi_put_wmi_channel(struct ath10k *ar, struct wmi_channel *ch,
 		flags |= WMI_CHAN_FLAG_HT40_PLUS;
 	if (arg->chan_radar)
 		flags |= WMI_CHAN_FLAG_DFS;
+	if (ath10k_chanbw == 10)
+		flags |= WMI_CHAN_FLAG_HALF_RATE;
+	else if (ath10k_chanbw == 5)
+		flags |= WMI_CHAN_FLAG_QUARTER_RATE;
 
 	ch->band_center_freq2 = 0;
 	ch->mhz = __cpu_to_le32(arg->freq);
@@ -2672,6 +2677,7 @@ int ath10k_wmi_event_mgmt_rx(struct ath10k *ar, struct sk_buff *skb)
 	    ieee80211_is_disassoc(hdr->frame_control))
 		pm_wakeup_dev_event(ar->dev, ATH10K_SA_QUERY_WAKE_MS, false);
 
+	ath10k_ftm_rx(ar, skb, status->signal);
 	ieee80211_rx_ni(ar->hw, skb);
 
 	return 0;
@@ -4241,7 +4247,7 @@ void ath10k_wmi_event_dfs(struct ath10k *ar,
 		   phyerr->tsf_timestamp, tsf, buf_len);
 
 	/* Skip event if DFS disabled */
-	if (!IS_ENABLED(CONFIG_ATH10K_DFS_CERTIFIED))
+	if (!ath10k_dfs_enabled())
 		return;
 
 	ATH10K_DFS_STAT_INC(ar, pulses_total);

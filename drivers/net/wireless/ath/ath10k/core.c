@@ -45,6 +45,14 @@ unsigned long ath10k_coredump_mask = BIT(ATH10K_FW_CRASH_DUMP_REGISTERS) |
 				     BIT(ATH10K_FW_CRASH_DUMP_CE_DATA);
 
 /* FIXME: most of these should be readonly */
+uint ath10k_chanbw = 20;
+module_param_named(chanbw, ath10k_chanbw, uint, 0444);
+MODULE_PARM_DESC(chanbw, "Width of all channels in MHz: 20 (usual), 10 or 5. Needs the open firmware; all devices need the same");
+
+bool ath10k_dfs;
+module_param_named(dfs, ath10k_dfs, bool, 0444);
+MODULE_PARM_DESC(dfs, "Access points on channels with radar (not certified: check the law of your country)");
+
 module_param_named(debug_mask, ath10k_debug_mask, uint, 0644);
 module_param_named(cryptmode, ath10k_cryptmode_param, uint, 0644);
 module_param(uart_print, bool, 0644);
