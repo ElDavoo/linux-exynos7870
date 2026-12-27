@@ -351,9 +351,6 @@ dfs_pattern_detector_init(struct ath_common *common,
 {
 	struct dfs_pattern_detector *dpd;
 
-	if (!IS_ENABLED(CONFIG_CFG80211_CERTIFICATION_ONUS))
-		return NULL;
-
 	dpd = kmalloc_obj(*dpd);
 	if (dpd == NULL)
 		return NULL;

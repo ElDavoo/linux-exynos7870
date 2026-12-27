@@ -1356,6 +1356,15 @@ static inline bool ath10k_peer_stats_enabled(struct ath10k *ar)
 }
 
 extern unsigned int ath10k_frame_mode;
+extern bool ath10k_dfs;
+
+/* access points on channels with radar: certified, or whoever loads the module
+ * wants it and answers for it
+ */
+static inline bool ath10k_dfs_enabled(void)
+{
+	return IS_ENABLED(CONFIG_ATH10K_DFS_CERTIFIED) || ath10k_dfs;
+}
 extern unsigned long ath10k_coredump_mask;
 
 void ath10k_core_napi_sync_disable(struct ath10k *ar);

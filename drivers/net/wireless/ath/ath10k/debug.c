@@ -57,7 +57,7 @@ void ath10k_debug_print_hwfw_info(struct ath10k *ar)
 		    IS_ENABLED(CONFIG_ATH10K_DEBUG),
 		    IS_ENABLED(CONFIG_ATH10K_DEBUGFS),
 		    IS_ENABLED(CONFIG_ATH10K_TRACING),
-		    IS_ENABLED(CONFIG_ATH10K_DFS_CERTIFIED),
+		    ath10k_dfs_enabled(),
 		    IS_ENABLED(CONFIG_NL80211_TESTMODE));
 
 	firmware = ar->normal_mode_fw.fw_file.firmware;
@@ -2583,7 +2583,7 @@ int ath10k_debug_register(struct ath10k *ar)
 	debugfs_create_file("ani_enable", 0600, ar->debug.debugfs_phy, ar,
 			    &fops_ani_enable);
 
-	if (IS_ENABLED(CONFIG_ATH10K_DFS_CERTIFIED)) {
+	if (ath10k_dfs_enabled()) {
 		debugfs_create_file("dfs_simulate_radar", 0200, ar->debug.debugfs_phy,
 				    ar, &fops_simulate_radar);
 
