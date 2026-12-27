@@ -1721,6 +1721,10 @@ void ath10k_wmi_put_wmi_channel(struct ath10k *ar, struct wmi_channel *ch,
 		flags |= WMI_CHAN_FLAG_HT40_PLUS;
 	if (arg->chan_radar)
 		flags |= WMI_CHAN_FLAG_DFS;
+	if (ath10k_chanbw == 10)
+		flags |= WMI_CHAN_FLAG_HALF_RATE;
+	else if (ath10k_chanbw == 5)
+		flags |= WMI_CHAN_FLAG_QUARTER_RATE;
 
 	ch->band_center_freq2 = 0;
 	ch->mhz = __cpu_to_le32(arg->freq);

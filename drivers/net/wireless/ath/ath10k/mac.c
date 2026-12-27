@@ -5059,6 +5059,13 @@ static void ath10k_mac_setup_ht_vht_cap(struct ath10k *ar)
 	ht_cap = ath10k_get_ht_cap(ar);
 	vht_cap = ath10k_create_vht_cap(ar);
 
+	/* for the rest of Linux narrow channels are ones of 20 MHz */
+	if (ath10k_chanbw < 20) {
+		ht_cap.cap &= ~(IEEE80211_HT_CAP_SUP_WIDTH_20_40 |
+				IEEE80211_HT_CAP_SGI_40);
+		memset(&vht_cap, 0, sizeof(vht_cap));
+	}
+
 	if (ar->phy_capability & WHAL_WLAN_11G_CAPABILITY) {
 		band = &ar->mac.sbands[NL80211_BAND_2GHZ];
 		band->ht_cap = ht_cap;
