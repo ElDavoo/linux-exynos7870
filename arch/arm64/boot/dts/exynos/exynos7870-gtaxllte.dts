@@ -12,6 +12,26 @@
 		     "samsung,exynos7870";
 
 	/*
+	 * The numbers the buses had before the grip sensors' two were enabled.
+	 * Without these the two would take numbers in the middle, and paths in
+	 * sysfs that user space knows ("13870000.i2c/i2c-4") would change.
+	 */
+	aliases {
+		i2c0 = &hsi2c0;
+		i2c1 = &i2c0;
+		i2c2 = &i2c1;
+		i2c3 = &i2c2;
+		i2c4 = &i2c4;
+		i2c5 = &i2c5;
+		i2c6 = &i2c7;
+		i2c7 = &hsi2c1;
+		i2c8 = &hsi2c2;
+		i2c9 = &hsi2c3;
+		i2c10 = &i2c3;	/* grip sensor, mobile antenna */
+		i2c11 = &i2c6;	/* grip sensor, Wi-Fi antenna */
+	};
+
+	/*
 	 * The two SX9306 grip sensors, at the top left (mobile antenna) and the
 	 * top right (Wi-Fi and Bluetooth antenna). Their registers are written
 	 * from user space; here only their interrupt lines, as switches so that
