@@ -2738,14 +2738,36 @@ static int s5p_mfc_buf_prepare(struct vb2_buffer *vb)
 	return 0;
 }
 
+/* start_streaming() failed: vb2 wants its buffers back, still queued */
+static void s5p_mfc_return_queued(struct s5p_mfc_ctx *ctx, struct vb2_queue *q)
+{
+	bool output = q->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE;
+	struct list_head *head = output ? &ctx->src_queue : &ctx->dst_queue;
+	struct s5p_mfc_buf *buf, *next;
+	unsigned long flags;
+
+	spin_lock_irqsave(&ctx->dev->irqlock, flags);
+	list_for_each_entry_safe(buf, next, head, list) {
+		list_del(&buf->list);
+		vb2_buffer_done(&buf->b->vb2_buf, VB2_BUF_STATE_QUEUED);
+	}
+	if (output)
+		ctx->src_queue_cnt = 0;
+	else
+		ctx->dst_queue_cnt = 0;
+	spin_unlock_irqrestore(&ctx->dev->irqlock, flags);
+}
+
 static int s5p_mfc_start_streaming(struct vb2_queue *q, unsigned int count)
 {
 	struct s5p_mfc_ctx *ctx = vb2_get_drv_priv(q);
 	struct s5p_mfc_dev *dev = ctx->dev;
 
 	/* The queues were stopped after a drain, and start again. */
-	if (ctx->state == MFCINST_FINISHED && s5p_mfc_enc_restart(ctx))
+	if (ctx->state == MFCINST_FINISHED && s5p_mfc_enc_restart(ctx)) {
+		s5p_mfc_return_queued(ctx, q);
 		return -EIO;
+	}
 
 	if (IS_MFCV6_PLUS(dev) &&
 			(q->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE)) {
@@ -2759,6 +2781,7 @@ static int s5p_mfc_start_streaming(struct vb2_queue *q, unsigned int count)
 		if (q->memory != V4L2_MEMORY_DMABUF) {
 			if (ctx->src_bufs_cnt < ctx->pb_count) {
 				mfc_err("Need minimum %d OUTPUT buffers\n", ctx->pb_count);
+				s5p_mfc_return_queued(ctx, q);
 				return -ENOBUFS;
 			}
 		}
