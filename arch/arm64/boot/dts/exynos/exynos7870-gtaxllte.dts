@@ -78,6 +78,7 @@
 			     <GIC_SPI 478 IRQ_TYPE_LEVEL_HIGH>;
 		interrupt-names = "mailbox", "active", "watchdog";
 		memory-region = <&gnss_mem>;
+		firmware-name = "samsung/gtaxllte/gnss.bin";
 		samsung,pmu-syscon = <&pmu_system_controller>;
 	};
 };
