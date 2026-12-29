@@ -72,6 +72,7 @@
 #define SX9500_PROXSTAT_SHIFT		4
 #define SX9500_COMPSTAT_MASK		GENMASK(3, 0)
 
+#define SX9500_PROX_THRESH_MASK			GENMASK(4, 0)
 #define SX9500_NUM_CHANNELS		4
 #define SX9500_CHAN_MASK		GENMASK(SX9500_NUM_CHANNELS - 1, 0)
 
@@ -100,6 +101,7 @@ static const struct iio_event_spec sx9500_events[] = {
 		.type = IIO_EV_TYPE_THRESH,
 		.dir = IIO_EV_DIR_EITHER,
 		.mask_separate = BIT(IIO_EV_INFO_ENABLE),
+		.mask_shared_by_type = BIT(IIO_EV_INFO_VALUE),
 	},
 };
 
@@ -198,6 +200,59 @@ static const struct regmap_config sx9500_regmap_config = {
 	.rd_table = &sx9500_readable_regs,
 	.volatile_table = &sx9500_volatile_regs,
 };
+
+/* PROX_CTRL6: the difference from the average that counts as near */
+static const int sx9500_thresh_table[] = {
+	0, 20, 40, 60, 80, 100, 120, 140, 160, 180, 200, 220, 240, 260, 280,
+	300, 350, 400, 450, 500, 600, 700, 800, 900, 1000, 1100, 1200, 1300,
+	1400, 1500, 1600, 1700,
+};
+
+static int sx9500_read_event_value(struct iio_dev *indio_dev,
+				   const struct iio_chan_spec *chan,
+				   enum iio_event_type type,
+				   enum iio_event_direction dir,
+				   enum iio_event_info info,
+				   int *val, int *val2)
+{
+	struct sx9500_data *data = iio_priv(indio_dev);
+	unsigned int regval;
+	int ret;
+
+	if (info != IIO_EV_INFO_VALUE)
+		return -EINVAL;
+
+	ret = regmap_read(data->regmap, SX9500_REG_PROX_CTRL6, &regval);
+	if (ret < 0)
+		return ret;
+
+	*val = sx9500_thresh_table[regval & SX9500_PROX_THRESH_MASK];
+
+	return IIO_VAL_INT;
+}
+
+static int sx9500_write_event_value(struct iio_dev *indio_dev,
+				    const struct iio_chan_spec *chan,
+				    enum iio_event_type type,
+				    enum iio_event_direction dir,
+				    enum iio_event_info info,
+				    int val, int val2)
+{
+	struct sx9500_data *data = iio_priv(indio_dev);
+	int i;
+
+	if (info != IIO_EV_INFO_VALUE || val2)
+		return -EINVAL;
+
+	/* The chip has steps: take the first one that is not below */
+	for (i = 0; i < ARRAY_SIZE(sx9500_thresh_table); i++)
+		if (sx9500_thresh_table[i] >= val)
+			break;
+	if (val < 0 || i == ARRAY_SIZE(sx9500_thresh_table))
+		return -EINVAL;
+
+	return regmap_write(data->regmap, SX9500_REG_PROX_CTRL6, i);
+}
 
 static int sx9500_inc_users(struct sx9500_data *data, int *counter,
 			    unsigned int reg, unsigned int bitmask)
@@ -601,6 +656,8 @@ static const struct iio_info sx9500_info = {
 	.write_raw = &sx9500_write_raw,
 	.read_event_config = &sx9500_read_event_config,
 	.write_event_config = &sx9500_write_event_config,
+	.read_event_value = &sx9500_read_event_value,
+	.write_event_value = &sx9500_write_event_value,
 };
 
 static int sx9500_set_trigger_state(struct iio_trigger *trig,
