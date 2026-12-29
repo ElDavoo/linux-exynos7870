@@ -17,6 +17,7 @@
 #include <linux/gpio/consumer.h>
 #include <linux/regmap.h>
 #include <linux/pm.h>
+#include <linux/pm_wakeup.h>
 #include <linux/delay.h>
 
 #include <linux/iio/iio.h>
@@ -505,6 +506,9 @@ static irqreturn_t sx9500_irq_handler(int irq, void *private)
 {
 	struct iio_dev *indio_dev = private;
 	struct sx9500_data *data = iio_priv(indio_dev);
+
+	/* Give user space the time to take the event after a wake-up */
+	pm_wakeup_event(&data->client->dev, 500);
 
 	if (data->trigger_enabled)
 		iio_trigger_poll(data->trig);
@@ -1104,6 +1108,10 @@ static int sx9500_suspend(struct device *dev)
 	struct sx9500_data *data = iio_priv(indio_dev);
 	int ret;
 
+	/* The I2C core has set up the interrupt to wake the system */
+	if (device_may_wakeup(dev))
+		return 0;
+
 	mutex_lock(&data->mutex);
 	ret = regmap_read(data->regmap, SX9500_REG_PROX_CTRL0,
 			  &data->suspend_ctrl0);
@@ -1126,6 +1134,9 @@ static int sx9500_resume(struct device *dev)
 	struct iio_dev *indio_dev = i2c_get_clientdata(to_i2c_client(dev));
 	struct sx9500_data *data = iio_priv(indio_dev);
 	int ret;
+
+	if (device_may_wakeup(dev))
+		return 0;
 
 	mutex_lock(&data->mutex);
 	ret = regmap_write(data->regmap, SX9500_REG_PROX_CTRL0,
