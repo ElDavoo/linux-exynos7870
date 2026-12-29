@@ -13,6 +13,21 @@ menuconfig GNSS
 
 if GNSS
 
+config GNSS_EXYNOS7870
+	tristate "Samsung Exynos 7870 GNSS receiver"
+	depends on ARCH_EXYNOS || COMPILE_TEST
+	depends on OF
+	select FW_LOADER
+	select MFD_SYSCON
+	help
+	  Say Y here to support the GNSS receiver built into the Exynos 7870.
+	  It needs its firmware, and the modem running for its radio part.
+
+	  To compile this driver as a module, choose M here: the module will
+	  be called gnss-exynos7870.
+
+	  If unsure, say N.
+
 config GNSS_SERIAL
 	tristate
 

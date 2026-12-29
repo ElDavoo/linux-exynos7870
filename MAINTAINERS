@@ -24273,6 +24273,13 @@ B:	mailto:linux-samsung-soc@vger.kernel.org
 F:	Documentation/devicetree/bindings/sound/samsung*
 F:	sound/soc/samsung/
 
+SAMSUNG EXYNOS7870 GNSS DRIVER
+M:	Davide Palma <github@davidepalma.it>
+L:	linux-samsung-soc@vger.kernel.org
+S:	Maintained
+F:	Documentation/devicetree/bindings/gnss/samsung,exynos7870-gnss.yaml
+F:	drivers/gnss/exynos7870.c
+
 SAMSUNG EXYNOS2200 SoC SUPPORT
 M:	Ivaylo Ivanov <ivo.ivanov.ivanov1@gmail.com>
 L:	linux-arm-kernel@lists.infradead.org (moderated for non-subscribers)
