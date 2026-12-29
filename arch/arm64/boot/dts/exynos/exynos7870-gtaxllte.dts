@@ -31,45 +31,6 @@
 		i2c11 = &i2c6;	/* grip sensor, Wi-Fi antenna */
 	};
 
-	/*
-	 * The two SX9306 grip sensors, at the top left (mobile antenna) and the
-	 * top right (Wi-Fi and Bluetooth antenna). Their registers are written
-	 * from user space; here only their interrupt lines, as switches so that
-	 * a change wakes the tablet. A line stays low until the sensor's
-	 * interrupt register is read.
-	 */
-	grip-main {
-		compatible = "gpio-keys";
-		label = "grip-main";
-
-		pinctrl-names = "default";
-		pinctrl-0 = <&grip_main_irq>;
-
-		grip {
-			label = "Grip sensor interrupt, mobile antenna";
-			gpios = <&gpa2 4 GPIO_ACTIVE_LOW>;
-			linux,input-type = <EV_SW>;
-			linux,code = <SW_FRONT_PROXIMITY>;
-			wakeup-source;
-		};
-	};
-
-	grip-wifi {
-		compatible = "gpio-keys";
-		label = "grip-wifi";
-
-		pinctrl-names = "default";
-		pinctrl-0 = <&grip_wifi_irq>;
-
-		grip {
-			label = "Grip sensor interrupt, Wi-Fi antenna";
-			gpios = <&gpa2 3 GPIO_ACTIVE_LOW>;
-			linux,input-type = <EV_SW>;
-			linux,code = <SW_FRONT_PROXIMITY>;
-			wakeup-source;
-		};
-	};
-
 	reserved-memory {
 		/* DRAM training data S-BOOT leaves for the modem */
 		modem_bootinfo: modem-bootinfo@affff000 {
@@ -135,14 +96,46 @@
 	};
 };
 
-/* SX9306 grip sensor of the mobile antenna, at 0x28 */
+/* SX9306 grip sensor of the mobile antenna */
 &i2c3 {
 	status = "okay";
+
+	proximity@28 {
+		compatible = "semtech,sx9306", "semtech,sx9500";
+		reg = <0x28>;
+		interrupts-extended = <&gpa2 4 IRQ_TYPE_EDGE_FALLING>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&grip_main_irq>;
+		wakeup-source;
+
+		semtech,gain = <4>;
+		semtech,raw-filter-strength = <2>;
+		semtech,average-threshold = <128>;
+		semtech,average-negative-strength = <2>;
+		semtech,average-positive-strength = <7>;
+		semtech,doze-disable;
+	};
 };
 
-/* SX9306 grip sensor of the Wi-Fi antenna, at 0x2b */
+/* SX9306 grip sensor of the Wi-Fi antenna */
 &i2c6 {
 	status = "okay";
+
+	proximity@2b {
+		compatible = "semtech,sx9306", "semtech,sx9500";
+		reg = <0x2b>;
+		interrupts-extended = <&gpa2 3 IRQ_TYPE_EDGE_FALLING>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&grip_wifi_irq>;
+		wakeup-source;
+
+		semtech,gain = <4>;
+		semtech,raw-filter-strength = <2>;
+		semtech,average-threshold = <128>;
+		semtech,average-negative-strength = <2>;
+		semtech,average-positive-strength = <7>;
+		semtech,doze-disable;
+	};
 };
 
 /* The modem drives the PMIC through the same controller */
