@@ -7,6 +7,7 @@
  * <http://www.semtech.com/images/datasheet/sx9500.pdf>.
  */
 
+#include <linux/bitfield.h>
 #include <linux/kernel.h>
 #include <linux/slab.h>
 #include <linux/module.h>
@@ -73,6 +74,8 @@
 #define SX9500_COMPSTAT_MASK		GENMASK(3, 0)
 
 #define SX9500_PROX_THRESH_MASK			GENMASK(4, 0)
+#define SX9500_GAIN_MASK			GENMASK(6, 5)
+#define SX9500_DOZE_ENABLE			BIT(6)
 #define SX9500_NUM_CHANNELS		4
 #define SX9500_CHAN_MASK		GENMASK(SX9500_NUM_CHANNELS - 1, 0)
 
@@ -834,6 +837,62 @@ static const struct sx9500_reg_default sx9500_default_regs[] = {
 	},
 };
 
+/*
+ * The analog front end depends on the electrodes of the board: take what the
+ * firmware of the board says in place of the defaults.
+ */
+static int sx9500_apply_properties(struct sx9500_data *data)
+{
+	static const u32 gains[] = { 1, 2, 4, 8 };
+	static const struct {
+		const char *name;
+		u8 reg, mask, max;
+	} props[] = {
+		{ "semtech,raw-filter-strength", SX9500_REG_PROX_CTRL3, GENMASK(1, 0), 3 },
+		{ "semtech,average-threshold", SX9500_REG_PROX_CTRL4, GENMASK(7, 0), 255 },
+		{ "semtech,average-negative-strength", SX9500_REG_PROX_CTRL5, GENMASK(5, 3), 7 },
+		{ "semtech,average-positive-strength", SX9500_REG_PROX_CTRL5, GENMASK(2, 0), 7 },
+	};
+	struct device *dev = &data->client->dev;
+	u32 val;
+	int i, ret;
+
+	if (!device_property_read_u32(dev, "semtech,gain", &val)) {
+		for (i = 0; i < ARRAY_SIZE(gains); i++)
+			if (gains[i] == val)
+				break;
+		if (i == ARRAY_SIZE(gains))
+			return dev_err_probe(dev, -EINVAL, "bad gain %u\n", val);
+		ret = regmap_update_bits(data->regmap, SX9500_REG_PROX_CTRL2,
+					 SX9500_GAIN_MASK,
+					 FIELD_PREP(SX9500_GAIN_MASK, i));
+		if (ret < 0)
+			return ret;
+	}
+
+	if (device_property_read_bool(dev, "semtech,doze-disable")) {
+		ret = regmap_clear_bits(data->regmap, SX9500_REG_PROX_CTRL3,
+					SX9500_DOZE_ENABLE);
+		if (ret < 0)
+			return ret;
+	}
+
+	for (i = 0; i < ARRAY_SIZE(props); i++) {
+		if (device_property_read_u32(dev, props[i].name, &val))
+			continue;
+		if (val > props[i].max)
+			return dev_err_probe(dev, -EINVAL, "%s out of range\n",
+					     props[i].name);
+		ret = regmap_update_bits(data->regmap, props[i].reg,
+					 props[i].mask,
+					 val << __ffs(props[i].mask));
+		if (ret < 0)
+			return ret;
+	}
+
+	return 0;
+}
+
 /* Activate all channels and perform an initial compensation. */
 static int sx9500_init_compensation(struct iio_dev *indio_dev)
 {
@@ -899,6 +958,10 @@ static int sx9500_init_device(struct iio_dev *indio_dev)
 		if (ret < 0)
 			return ret;
 	}
+
+	ret = sx9500_apply_properties(data);
+	if (ret < 0)
+		return ret;
 
 	return sx9500_init_compensation(indio_dev);
 }
