@@ -11,7 +11,11 @@ maintainers:
 
 properties:
   compatible:
-    const: semtech,sx9500
+    oneOf:
+      - const: semtech,sx9500
+      - items:
+          - const: semtech,sx9306
+          - const: semtech,sx9500
 
   reg:
     maxItems: 1
@@ -23,6 +27,44 @@ properties:
     description:
       GPIO connected to the active low reset pin.
     maxItems: 1
+
+  wakeup-source: true
+
+  semtech,gain:
+    description: Gain of the analog front end.
+    $ref: /schemas/types.yaml#/definitions/uint32
+    enum: [1, 2, 4, 8]
+    default: 8
+
+  semtech,raw-filter-strength:
+    description: Strength of the low-pass filter of the raw data.
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 3
+    default: 0
+
+  semtech,average-threshold:
+    description:
+      Difference from the average above which the average is not updated, as
+      the value of the register.
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 255
+    default: 48
+
+  semtech,average-negative-strength:
+    description: Strength of the average filter for negative differences.
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 7
+    default: 1
+
+  semtech,average-positive-strength:
+    description: Strength of the average filter for positive differences.
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 7
+    default: 7
+
+  semtech,doze-disable:
+    description: Do not scan more slowly while nothing is near.
+    type: boolean
 
 required:
   - compatible
