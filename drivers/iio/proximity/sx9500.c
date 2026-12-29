@@ -951,6 +951,9 @@ static int sx9500_init_device(struct iio_dev *indio_dev)
 	if (ret < 0)
 		return ret;
 
+	/* The chip does not answer right after its reset */
+	usleep_range(1000, 2000);
+
 	ret = regmap_read(data->regmap, SX9500_REG_IRQ_SRC, &val);
 	if (ret < 0)
 		return ret;
